@@ -114,8 +114,11 @@ export function resolver<Schema extends StandardSchemaV1>(
           : undefined),
       };
 
+      // A top-level `io` from the caller wins over this default
       const directionOptions =
-        direction === "output" ? outputOptions(schema) : undefined;
+        direction === "output" && context.io === undefined
+          ? outputOptions(schema)
+          : undefined;
 
       return toOpenAPISchema(
         schema,
@@ -143,6 +146,8 @@ const outputOptions = (
   schema: StandardSchemaV1,
 ): Record<string, unknown> | undefined => {
   switch (schema["~standard"].vendor) {
+    case "arktype":
+      return { io: "output" };
     case "zod":
       // Zod v4 converts through `z.toJSONSchema()`, Zod v3 through `zod-openapi`
       return "_zod" in schema ? { io: "output" } : { schemaType: "output" };
