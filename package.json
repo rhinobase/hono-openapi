@@ -56,7 +56,7 @@
     "openapi-types": "^12.1.3"
   },
   "peerDependencies": {
-    "hono": "^4.11.2"
+    "hono": "^4.11.2 || ^5.0.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.6",

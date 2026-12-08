@@ -5,6 +5,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    strategy:
+      matrix:
+        hono: ["4", "5"]
+
     steps:
       - uses: actions/checkout@v5
 
@@ -19,6 +23,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install
+
+      - name: Use Hono ${{ matrix.hono }}
+        run: pnpm add --save-dev hono@${{ matrix.hono }}
 
       - name: Run tests
         run: pnpm test
