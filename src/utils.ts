@@ -1,5 +1,4 @@
 import type { RouterRoute } from "hono/types";
-import { checkOptionalParameter } from "hono/utils/url";
 import type { OpenAPIV3_1 } from "openapi-types";
 import { componentRefs, decodeName, encodeName } from "./references";
 import type {
@@ -106,12 +105,41 @@ const pathParameterNames = (path: string) =>
     .map((segment) => toOpenAPIPathSegment(segment).slice(1, -1));
 
 /**
+ * The paths Hono serves for a route ending in optional parameters, shortest
+ * first: `/archive/:year?/:month?` gives `/archive`, `/archive/:year` and
+ * `/archive/:year/:month`. Returns `null` when the path has none. Adapted from
+ * `checkOptionalParameter` in `hono/utils/url`, which Hono v5 removed.
+ */
+const optionalParameterPaths = (path: string): string[] | null => {
+  if (!path.endsWith("?") || !path.includes(":")) {
+    return null;
+  }
+
+  const results: string[] = [];
+  let basePath = "";
+
+  for (const segment of path.split("/")) {
+    if (!segment.includes(":")) {
+      if (segment !== "") basePath += `/${segment}`;
+    } else if (segment.endsWith("?")) {
+      results.push(results.length === 0 && basePath === "" ? "/" : basePath);
+      basePath += `/${segment.slice(0, -1)}`;
+      results.push(basePath);
+    } else {
+      basePath += `/${segment}`;
+    }
+  }
+
+  return [...new Set(results)];
+};
+
+/**
  * Hono serves a route whose path ends in optional parameters (`/notes/:id?`)
  * with and without them. OpenAPI path parameters are always required, so
  * each of those paths needs its own path item.
  */
 export const expandOptionalParameters = (route: RouterRoute) => {
-  const paths = checkOptionalParameter(route.path);
+  const paths = optionalParameterPaths(route.path);
   if (!paths) {
     return [{ route, omitted: undefined }];
   }
