@@ -252,8 +252,278 @@ describe("a Zod v3 transformation without an output type", () => {
     });
   });
 
+  it("keeps what every other field produces", async () => {
+    const Pet = z3.object({
+      age: z3.string().pipe(z3.coerce.number()),
+      name: z3.string().transform((value) => value.trim()),
+      pinned: z3.boolean().default(false),
+    });
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({ responses: json(Pet) }),
+      (c) => c.json(Pet.parse({ age: "3", name: " Rex " })),
+    );
+
+    const response = await app.request("/pets");
+    expect(await response.json()).toEqual({
+      age: 3,
+      name: "Rex",
+      pinned: false,
+    });
+
+    const { response: responseSchema } = await operationOf(app, "/pets", "get");
+    expect(responseSchema).toEqual({
+      properties: {
+        age: { type: "number" },
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["age", "name", "pinned"],
+      type: "object",
+    });
+  });
+
+  const trimmed = () => z3.string().transform((value) => value.trim());
+
+  const placements = {
+    "a discriminated union": {
+      field: z3.discriminatedUnion("kind", [
+        z3.object({ kind: z3.literal("cat"), name: trimmed() }),
+        z3.object({ kind: z3.literal("dog"), name: z3.string() }),
+      ]),
+      property: {
+        oneOf: [
+          {
+            properties: {
+              kind: { const: "cat", type: "string" },
+              name: { type: "string" },
+            },
+            required: ["kind", "name"],
+            type: "object",
+          },
+          {
+            properties: {
+              kind: { const: "dog", type: "string" },
+              name: { type: "string" },
+            },
+            required: ["kind", "name"],
+            type: "object",
+          },
+        ],
+      },
+    },
+    "a nested object": {
+      field: z3.object({ name: trimmed() }),
+      property: {
+        properties: { name: { type: "string" } },
+        required: ["name"],
+        type: "object",
+      },
+    },
+    "a nullable field": {
+      field: trimmed().nullable(),
+      property: { type: ["string", "null"] },
+    },
+    "a pipeline": {
+      field: z3.string().pipe(trimmed()),
+      property: { type: "string" },
+    },
+    "a record": {
+      field: z3.record(trimmed()),
+      property: { additionalProperties: { type: "string" }, type: "object" },
+    },
+    "a union": {
+      field: z3.union([trimmed(), z3.number()]),
+      property: { anyOf: [{ type: "string" }, { type: "number" }] },
+    },
+    "an array": {
+      field: z3.array(trimmed()),
+      property: { items: { type: "string" }, type: "array" },
+    },
+    "an optional field": {
+      field: trimmed().optional(),
+      property: { type: "string" },
+      required: ["pinned"],
+    },
+  };
+
+  it.each(Object.entries(placements))(
+    "keeps what the other fields produce when it sits in %s",
+    async (_, { field, property, required = ["pinned", "value"] }) => {
+      const Pet = z3.object({
+        pinned: z3.boolean().default(false),
+        value: field,
+      });
+      const app = new Hono().get(
+        "/pets",
+        describeRoute({ responses: json(Pet) }),
+        (c) => c.json({}),
+      );
+
+      const { response } = await operationOf(app, "/pets", "get");
+      expect(response).toEqual({
+        properties: {
+          pinned: { default: false, type: "boolean" },
+          value: property,
+        },
+        required,
+        type: "object",
+      });
+    },
+  );
+
+  it("documents the root transformation as the schema it transforms", async () => {
+    const Pet = z3
+      .object({ name: z3.string(), pinned: z3.boolean().default(false) })
+      .transform(({ name, pinned }) => ({ name: name.trim(), pinned }));
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({ responses: json(Pet) }),
+      (c) => c.json(Pet.parse({ name: " Rex " })),
+    );
+
+    const { response } = await operationOf(app, "/pets", "get");
+    expect(response).toEqual({
+      properties: {
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["name", "pinned"],
+      type: "object",
+    });
+  });
+
+  it("keeps what the other fields of a named schema produce", async () => {
+    const Owner = z3
+      .object({ name: trimmed(), pinned: z3.boolean().default(false) })
+      .openapi({ ref: "Owner" });
+    const Pet = Owner.extend({ age: z3.number() });
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({ responses: json(z3.object({ owner: Owner, pet: Pet })) }),
+      (c) => c.json({}),
+    );
+
+    const specs = await generateSpecs(app);
+    const operation = specs.paths["/pets"]?.get as {
+      responses: Record<
+        string,
+        { content: Record<string, { schema: Schema }> }
+      >;
+    };
+    expect(operation.responses["200"]?.content["application/json"]).toEqual({
+      schema: {
+        properties: {
+          owner: { $ref: "#/components/schemas/Owner" },
+          pet: {
+            allOf: [{ $ref: "#/components/schemas/Owner" }],
+            properties: { age: { type: "number" } },
+            required: ["age"],
+          },
+        },
+        required: ["owner", "pet"],
+        type: "object",
+      },
+    });
+    expect(specs.components?.schemas?.Owner).toEqual({
+      properties: {
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["name", "pinned"],
+      type: "object",
+    });
+  });
+
+  it("keeps what the other fields of a component the resolver passes produce", async () => {
+    const Owner = z3.object({
+      name: trimmed(),
+      pinned: z3.boolean().default(false),
+    });
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({
+        responses: json(z3.object({ owner: Owner }), {
+          options: { components: { Owner } },
+        }),
+      }),
+      (c) => c.json({}),
+    );
+
+    const specs = await generateSpecs(app);
+    const { response } = await operationOf(app, "/pets", "get");
+    expect(response).toEqual({
+      properties: { owner: { $ref: "#/components/schemas/Owner" } },
+      required: ["owner"],
+      type: "object",
+    });
+    expect(specs.components?.schemas?.Owner).toEqual({
+      properties: {
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["name", "pinned"],
+      type: "object",
+    });
+  });
+
+  it("keeps what the other fields of a recursive schema produce", async () => {
+    const Category: z3.ZodType = z3
+      .object({
+        name: trimmed(),
+        pinned: z3.boolean().default(false),
+        subcategories: z3.array(z3.lazy(() => Category)),
+      })
+      .openapi({ ref: "Category" });
+    const app = new Hono().get(
+      "/categories",
+      describeRoute({ responses: json(Category) }),
+      (c) => c.json({}),
+    );
+
+    const specs = await generateSpecs(app);
+    expect(specs.components?.schemas?.Category).toEqual({
+      properties: {
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+        subcategories: {
+          items: { $ref: "#/components/schemas/Category" },
+          type: "array",
+        },
+      },
+      required: ["name", "pinned", "subcategories"],
+      type: "object",
+    });
+  });
+
+  it("keeps the input form when the resolver asks for it", async () => {
+    const Pet = z3.object({
+      name: trimmed(),
+      pinned: z3.boolean().default(false),
+    });
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({
+        responses: json(Pet, { options: { schemaType: "input" } }),
+      }),
+      (c) => c.json(Pet.parse({ name: " Rex " })),
+    );
+
+    const { response } = await operationOf(app, "/pets", "get");
+    expect(response?.required).toEqual(["name"]);
+  });
+
   it("still fails when the resolver asks for the output form", async () => {
     const app = new Hono().get(
+      "/pets",
+      describeRoute({ responses: json(Pet) }),
+      (c) => c.json(Pet.parse({ age: "3", name: "Rex" })),
+    );
+    await generateSpecs(app);
+
+    // Documenting `Pet` above must leave the schema as it was, so asking for
+    // its output form still fails.
+    const outputApp = new Hono().get(
       "/pets",
       describeRoute({
         responses: json(Pet, { options: { schemaType: "output" } }),
@@ -261,7 +531,7 @@ describe("a Zod v3 transformation without an output type", () => {
       (c) => c.json(Pet.parse({ age: "3", name: "Rex" })),
     );
 
-    await expect(generateSpecs(app)).rejects.toThrow(
+    await expect(generateSpecs(outputApp)).rejects.toThrow(
       "Failed to determine a type for ZodEffects - transform",
     );
   });
