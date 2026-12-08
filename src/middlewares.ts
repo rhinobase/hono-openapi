@@ -117,22 +117,235 @@ export function resolver<Schema extends StandardSchemaV1>(
       const directionOptions =
         direction === "output" ? outputOptions(schema) : undefined;
 
-      return toOpenAPISchema(
-        schema,
-        directionOptions
-          ? {
-              ...context,
-              // Options the caller passed win over this default
-              options: {
-                ...directionOptions,
-                ...(context.options as Record<string, unknown> | undefined),
-              },
-            }
-          : context,
+      if (!directionOptions) {
+        return toOpenAPISchema(schema, context);
+      }
+
+      const callerOptions = context.options as
+        | Record<string, unknown>
+        | undefined;
+      // Options the caller passed win over this default
+      const options = { ...directionOptions, ...callerOptions };
+      const callerChoseForm = Object.keys(directionOptions).some((key) =>
+        Object.hasOwn(callerOptions ?? {}, key),
       );
+
+      // `zod-openapi` can't tell what a Zod v3 `.transform()` without a type
+      // produces, so it can't convert the output form of a schema that holds
+      // one. Unless the caller chose the form, such a transformation is
+      // documented as its input, and the rest of the schema as its output.
+      if (callerChoseForm || "_zod" in schema || vendor !== "zod") {
+        return toOpenAPISchema(schema, { ...context, options });
+      }
+
+      const components = callerOptions?.components as
+        | Record<string, unknown>
+        | undefined;
+      const asInput = untypedZod3TransformsAsInput([
+        schema,
+        ...Object.values(components ?? {}),
+      ]);
+
+      return toOpenAPISchema(asInput(schema) as Schema, {
+        ...context,
+        options: {
+          ...options,
+          // `zod-openapi` finds a component by its schema, so it gets the
+          // copy the converted schema holds
+          ...(components && {
+            components: Object.fromEntries(
+              Object.entries(components).map(([name, component]) => [
+                name,
+                asInput(component),
+              ]),
+            ),
+          }),
+        },
+      });
     },
   };
 }
+
+/** The parts of a Zod v3 schema that `zod-openapi` reads. */
+type Zod3Schema = {
+  _def: Record<string, unknown> & {
+    effect?: { type: string };
+    typeName: string;
+    zodOpenApi?: Record<PropertyKey, unknown> & {
+      openapi?: Record<string, unknown>;
+    };
+  };
+  constructor: new (def: Record<string, unknown>) => Zod3Schema;
+};
+
+const isZod3Schema = (value: unknown): value is Zod3Schema =>
+  typeof value === "object" &&
+  value !== null &&
+  "_def" in value &&
+  typeof (value._def as { typeName?: unknown } | undefined)?.typeName ===
+    "string";
+
+/**
+ * A `.transform()` that `zod-openapi` can't convert as output, as nothing
+ * says what it produces: it has neither a `type` nor an `effectType`.
+ */
+const isUntypedZod3Transform = (schema: Zod3Schema) =>
+  schema._def.typeName === "ZodEffects" &&
+  schema._def.effect?.type === "transform" &&
+  schema._def.zodOpenApi?.openapi?.type === undefined &&
+  schema._def.zodOpenApi?.openapi?.effectType === undefined;
+
+/**
+ * The schemas a Zod v3 schema holds: the ones in its definition, the shape of
+ * an object, what a `z.lazy()` returns, and the schemas `zod-openapi`'s
+ * `.openapi()` and `.extend()` link it to.
+ */
+const zod3SchemasIn = (schema: Zod3Schema) => {
+  const { zodOpenApi, ...def } = schema._def;
+
+  return [
+    ...Object.entries(def).flatMap(([key, value]) => {
+      if (key === "shape" && typeof value === "function") {
+        return Object.values(value());
+      }
+
+      if (key === "getter" && typeof value === "function") {
+        return [value()];
+      }
+
+      if (Array.isArray(value)) {
+        return value;
+      }
+
+      if (value instanceof Map) {
+        return [...value.values()];
+      }
+
+      return [value];
+    }),
+    ...Object.getOwnPropertySymbols(zodOpenApi ?? {}).map(
+      (key) => zodOpenApi?.[key],
+    ),
+  ].filter(isZod3Schema);
+};
+
+/**
+ * Copies Zod v3 schemas so that each `.transform()` without a type is
+ * documented as its input, with `effectType: "input"`, and everything else
+ * keeps the form `zod-openapi` gives it.
+ *
+ * Only those transformations and the schemas that lead to them are copied,
+ * so the caller's schemas are left as they are. A schema is copied once,
+ * however often it appears, so a named or recursive schema stays one schema.
+ */
+const untypedZod3TransformsAsInput = (roots: unknown[]) => {
+  const parents = new Map<Zod3Schema, Zod3Schema[]>();
+  const seen = new Set(roots.filter(isZod3Schema));
+  const queue = [...seen];
+
+  for (const schema of queue) {
+    for (const child of zod3SchemasIn(schema)) {
+      const childParents = parents.get(child) ?? [];
+      childParents.push(schema);
+      parents.set(child, childParents);
+
+      if (!seen.has(child)) {
+        seen.add(child);
+        queue.push(child);
+      }
+    }
+  }
+
+  const affected = new Set(queue.filter(isUntypedZod3Transform));
+  const pending = [...affected];
+
+  for (const schema of pending) {
+    for (const parent of parents.get(schema) ?? []) {
+      if (!affected.has(parent)) {
+        affected.add(parent);
+        pending.push(parent);
+      }
+    }
+  }
+
+  const copies = new Map<Zod3Schema, Zod3Schema>();
+
+  const copyOf = (value: unknown): unknown => {
+    if (!isZod3Schema(value) || !affected.has(value)) {
+      return value;
+    }
+
+    const existing = copies.get(value);
+    if (existing) {
+      return existing;
+    }
+
+    const { zodOpenApi, ...def } = value._def;
+    const copy = new value.constructor(
+      Object.fromEntries(
+        Object.entries(def).map(([key, field]) => {
+          // A shape and a `z.lazy()` are only read when needed, so a
+          // recursive schema isn't copied over and over
+          if (key === "shape" && typeof field === "function") {
+            return [
+              key,
+              () =>
+                Object.fromEntries(
+                  Object.entries(field()).map(([name, property]) => [
+                    name,
+                    copyOf(property),
+                  ]),
+                ),
+            ];
+          }
+
+          if (key === "getter" && typeof field === "function") {
+            return [key, () => copyOf(field())];
+          }
+
+          if (Array.isArray(field)) {
+            return [key, field.map(copyOf)];
+          }
+
+          if (field instanceof Map) {
+            return [
+              key,
+              new Map(
+                [...field].map(([name, option]) => [name, copyOf(option)]),
+              ),
+            ];
+          }
+
+          return [key, copyOf(field)];
+        }),
+      ),
+    );
+    copies.set(value, copy);
+
+    if (!zodOpenApi && !isUntypedZod3Transform(value)) {
+      return copy;
+    }
+
+    // `.openapi()` links a schema to itself and to the schema it came from,
+    // so the copy links to their copies, as `.openapi()` does
+    copy._def.zodOpenApi = {
+      ...zodOpenApi,
+      ...Object.fromEntries(
+        Object.getOwnPropertySymbols(zodOpenApi ?? {}).map((key) => [
+          key,
+          copyOf(zodOpenApi?.[key]),
+        ]),
+      ),
+      openapi: isUntypedZod3Transform(value)
+        ? { ...zodOpenApi?.openapi, effectType: "input" }
+        : zodOpenApi?.openapi,
+    };
+
+    return copy;
+  };
+
+  return copyOf;
+};
 
 /**
  * The vendor options that convert a schema as what it produces, for the
