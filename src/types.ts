@@ -245,9 +245,12 @@ export type GenerateSpecOptions = {
   excludeTags: string[];
 
   /**
-   * Default options for `describeRoute` method
+   * Default options for `describeRoute` method. A route's request body and
+   * query are its own, so they take no `json` or `query` shorthand.
    */
-  defaultOptions: Partial<Record<AllowedMethods | "ALL", DescribeRouteOptions>>;
+  defaultOptions: Partial<
+    Record<AllowedMethods | "ALL", Omit<DescribeRouteOptions, "json" | "query">>
+  >;
 
   /**
    * Let a response share a request's component when its form only adds
@@ -314,6 +317,18 @@ export type DescribeRouteOptions = Omit<
   hide?:
     | boolean
     | ((props: { c?: Context; method: string; path: string }) => boolean);
+  /**
+   * Documents the JSON request body as `validator("json", schema)` would, for
+   * a route that validates it some other way. Takes a `resolver()`. It
+   * validates nothing, so it adds no 400 response.
+   */
+  json?: ResolverReturnType;
+  /**
+   * Documents the query parameters as `validator("query", schema)` would, for
+   * a route that validates them some other way. Takes a `resolver()`. It
+   * validates nothing, so it adds no 400 response.
+   */
+  query?: ResolverReturnType;
   /**
    * Responses of the request
    */

@@ -43,6 +43,7 @@ import {
   createSpecsContext,
   documentedComponents,
   expandOptionalParameters,
+  mergeParameters,
   registerSchemaPath,
   removeExcludedPaths,
   setSpecComponents,
@@ -452,9 +453,16 @@ async function getSpec(
       },
     };
 
+    const shorthands = await documentShorthands(tmp, parameterComponents);
+    const resolved = await resolveSpecSchemas(shorthands.spec);
+
     return {
-      ...(await resolveSpecSchemas(tmp)),
-      unreferencedComponents: undefined,
+      schema: resolved.schema,
+      components: mergeComponentsObjects(
+        shorthands.components,
+        resolved.components,
+      ),
+      unreferencedComponents: shorthands.unreferencedComponents,
     };
   }
 
@@ -499,61 +507,13 @@ async function getSpec(
       };
     }
   } else {
-    let parameters: (
-      | OpenAPIV3_1.ParameterObject
-      | OpenAPIV3_1.ReferenceObject
-    )[] = [];
-
-    if ("$ref" in result.schema) {
-      const pos = referencedSchemaName(result.schema.$ref as string);
-
-      if (pos && result.components?.schemas?.[pos]) {
-        const schema = result.components.schemas[pos];
-
-        const generatedParameters = generateParameters(
-          middlewareHandler.target,
-          schema,
-          result.components.schemas,
-        );
-
-        const singleParameter =
-          generatedParameters.length === 1 ? generatedParameters[0] : undefined;
-        const existingParameter = parameterComponents?.[pos];
-        if (
-          singleParameter &&
-          (!existingParameter ||
-            ("in" in existingParameter &&
-              existingParameter.in === singleParameter.in &&
-              existingParameter.name === singleParameter.name))
-        ) {
-          result.components.parameters ??= {};
-          result.components.parameters[pos] = singleParameter;
-
-          // Preserve parameter references for existing single-field schemas.
-          parameters.push({
-            $ref: `#/components/parameters/${encodeName(pos)}`,
-          });
-          delete result.components.schemas[pos];
-        } else {
-          // A reference cannot name multiple parameters or different locations.
-          // Inline conflicting parameters without overwriting an earlier ref.
-          parameters = generatedParameters;
-
-          // The schema is still published when something else refers to it,
-          // but this operation doesn't, so it doesn't count as brought in by it.
-          unreferencedComponents = { schemas: { [pos]: schema } };
-          delete result.components.schemas[pos];
-        }
-      }
-    } else {
-      parameters = generateParameters(
-        middlewareHandler.target,
-        result.schema,
-        result.components?.schemas,
-      );
-    }
-
-    docs.parameters = parameters;
+    const converted = toParameters({
+      target: middlewareHandler.target,
+      result,
+      parameterComponents,
+    });
+    docs.parameters = converted.parameters;
+    unreferencedComponents = converted.unreferencedComponents;
   }
 
   const resolved = await resolveSpecSchemas(docs);
@@ -575,6 +535,141 @@ async function getSpec(
     ),
     unreferencedComponents,
   };
+}
+
+/**
+ * `spec` with its `json` and `query` shorthands turned into the request body
+ * and query parameters that `validator()` documents for those targets. They
+ * validate nothing, so unlike `validator()` they don't add a 400 response.
+ * A parameter the route lists itself wins over a `query` field of the same
+ * name, and the route's own `requestBody` keeps everything but its JSON schema.
+ * A `requestBody` that is a `$ref` is replaced, as `validator()` replaces it.
+ */
+async function documentShorthands(
+  { json, query, ...spec }: DescribeRouteOptions,
+  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"],
+) {
+  let components: OpenAPIV3_1.ComponentsObject = {};
+  let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
+
+  if (json) {
+    const result = await json.toOpenAPISchema();
+    liftSchemaDefs(result);
+    const requestBody =
+      spec.requestBody && "content" in spec.requestBody
+        ? spec.requestBody
+        : undefined;
+
+    spec.requestBody = {
+      ...(needsBody(result.schema, result.components)
+        ? { required: true }
+        : {}),
+      ...requestBody,
+      content: {
+        ...requestBody?.content,
+        "application/json": {
+          ...requestBody?.content["application/json"],
+          schema: result.schema,
+        },
+      },
+    };
+    components = result.components ?? {};
+  }
+
+  if (query) {
+    const result = await query.toOpenAPISchema();
+    liftSchemaDefs(result);
+    const converted = toParameters({
+      target: "query",
+      result,
+      parameterComponents,
+    });
+
+    spec.parameters = mergeParameters(converted.parameters, spec.parameters);
+    // Merged only after the conversion, which moves a named schema from
+    // `schemas` to `parameters`.
+    components = mergeComponentsObjects(components, result.components);
+    unreferencedComponents = converted.unreferencedComponents;
+  }
+
+  return { spec, components, unreferencedComponents };
+}
+
+/**
+ * The parameters a `target` schema documents, one per field. A named schema
+ * with one field becomes a parameter component that the operation refers to.
+ * A named schema with more fields is listed inline, since a reference names
+ * only one parameter. Either way the named schema leaves `result.components`,
+ * so callers merge those only after this.
+ */
+function toParameters({
+  target,
+  result,
+  parameterComponents,
+}: {
+  target: string;
+  result: {
+    schema: SchemaOrReference;
+    components?: OpenAPIV3_1.ComponentsObject;
+  };
+  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"];
+}) {
+  let parameters: (
+    | OpenAPIV3_1.ParameterObject
+    | OpenAPIV3_1.ReferenceObject
+  )[] = [];
+  let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
+
+  if ("$ref" in result.schema) {
+    const pos = referencedSchemaName(result.schema.$ref as string);
+
+    if (pos && result.components?.schemas?.[pos]) {
+      const schema = result.components.schemas[pos];
+
+      const generatedParameters = generateParameters(
+        target,
+        schema,
+        result.components.schemas,
+      );
+
+      const singleParameter =
+        generatedParameters.length === 1 ? generatedParameters[0] : undefined;
+      const existingParameter = parameterComponents?.[pos];
+      if (
+        singleParameter &&
+        (!existingParameter ||
+          ("in" in existingParameter &&
+            existingParameter.in === singleParameter.in &&
+            existingParameter.name === singleParameter.name))
+      ) {
+        result.components.parameters ??= {};
+        result.components.parameters[pos] = singleParameter;
+
+        // Preserve parameter references for existing single-field schemas.
+        parameters.push({
+          $ref: `#/components/parameters/${encodeName(pos)}`,
+        });
+        delete result.components.schemas[pos];
+      } else {
+        // A reference cannot name multiple parameters or different locations.
+        // Inline conflicting parameters without overwriting an earlier ref.
+        parameters = generatedParameters;
+
+        // The schema is still published when something else refers to it,
+        // but this operation doesn't, so it doesn't count as brought in by it.
+        unreferencedComponents = { schemas: { [pos]: schema } };
+        delete result.components.schemas[pos];
+      }
+    }
+  } else {
+    parameters = generateParameters(
+      target,
+      result.schema,
+      result.components?.schemas,
+    );
+  }
+
+  return { parameters, unreferencedComponents };
 }
 
 /**

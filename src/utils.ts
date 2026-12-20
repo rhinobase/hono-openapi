@@ -202,7 +202,13 @@ type Parameter = OpenAPIV3_1.ReferenceObject | OpenAPIV3_1.ParameterObject;
 const paramKey = (param: Parameter) =>
   "$ref" in param ? param.$ref : `${param.in} ${param.name}`;
 
-function mergeParameters(...params: (Parameter[] | undefined)[]): Parameter[] {
+/**
+ * The parameters in order, one per location and name, or per `$ref`. A later
+ * one replaces an earlier one, in the earlier one's place.
+ */
+export function mergeParameters(
+  ...params: (Parameter[] | undefined)[]
+): Parameter[] {
   const merged = params
     .flatMap((x) => x ?? [])
     .reduce((acc, param) => {
