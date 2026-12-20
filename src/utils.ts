@@ -32,6 +32,15 @@ export const VALIDATION_MARKER = "__HonoOpenAPIValidator__";
 export const VALIDATION_ERROR_RESPONSE =
   "__HonoOpenAPIValidationErrorResponse__";
 
+/**
+ * Internal key set on an operation's spec to list the statuses whose response
+ * only comes from `defaultOptions`. Such a response is a fallback: a response
+ * the route describes for the same status replaces it instead of being
+ * combined with it. Like `VALIDATION_MARKER`, it is stripped before the spec
+ * is emitted.
+ */
+export const DEFAULT_RESPONSES = "__HonoOpenAPIDefaultResponses__";
+
 export const ALLOWED_METHODS = [
   "GET",
   "PUT",
@@ -401,12 +410,23 @@ const mergeResponse = (previous: Response, current: Response): Response => {
 const mergeResponses = (
   previous: OpenAPIV3_1.ResponsesObject = {},
   current: OpenAPIV3_1.ResponsesObject,
+  defaulted: Set<string>,
+  currentDefaulted: ReadonlySet<string>,
 ) => {
   const merged = { ...previous };
   for (const [status, response] of Object.entries(current)) {
-    merged[status] = merged[status]
-      ? mergeResponse(merged[status], response)
-      : response;
+    if (currentDefaulted.has(status)) {
+      // A default only fills a status nothing else describes.
+      if (!merged[status]) {
+        merged[status] = response;
+        defaulted.add(status);
+      }
+    } else if (!merged[status] || defaulted.has(status)) {
+      merged[status] = response;
+      defaulted.delete(status);
+    } else {
+      merged[status] = mergeResponse(merged[status], response);
+    }
   }
 
   return merged;
@@ -448,12 +468,19 @@ function mergeSpecs(
       generatedOperationIds.get(spec) !== spec.operationId,
   );
 
+  const defaulted = new Set<string>();
   const merged = specs.reduce<OpenAPIOperation>(
     (prev, spec) => {
       if (!spec || !prev) return prev;
 
+      const specDefaulted = new Set<string>(
+        (spec as Record<string, unknown>)[DEFAULT_RESPONSES] as
+          | string[]
+          | undefined,
+      );
+
       for (const [key, value] of Object.entries(spec)) {
-        if (value == null) continue;
+        if (value == null || key === DEFAULT_RESPONSES) continue;
 
         if (
           key === "operationId" &&
@@ -493,6 +520,8 @@ function mergeSpecs(
               prev.responses = mergeResponses(
                 prev.responses,
                 value as OpenAPIV3_1.ResponsesObject,
+                defaulted,
+                specDefaulted,
               );
             } else {
               prev[key] = {
@@ -503,6 +532,12 @@ function mergeSpecs(
           }
         } else {
           prev[key] = value;
+
+          if (key === "responses") {
+            for (const status of specDefaulted) {
+              defaulted.add(status);
+            }
+          }
         }
       }
 
@@ -512,6 +547,10 @@ function mergeSpecs(
       operationId: generatedOperationId,
     },
   );
+
+  if (defaulted.size > 0) {
+    (merged as Record<string, unknown>)[DEFAULT_RESPONSES] = [...defaulted];
+  }
 
   if (!operationIdSpec) {
     generatedOperationIds.set(merged, generatedOperationId);
@@ -756,6 +795,7 @@ export function removeExcludedPaths(paths: OpenAPIPaths, ctx: SpecContext) {
       // auto-generated path params) must NOT trigger it.
       const hasValidation = schema[VALIDATION_MARKER] === true;
       delete schema[VALIDATION_MARKER];
+      delete schema[DEFAULT_RESPONSES];
       // The 400 a route's validator documents for its hook, which wins over
       // `defaultValidationErrorResponse`.
       const validatorErrorResponse =

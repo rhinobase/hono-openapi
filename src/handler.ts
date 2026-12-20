@@ -42,6 +42,7 @@ import {
   type AllowedMethods,
   canonical,
   createSpecsContext,
+  DEFAULT_RESPONSES,
   documentedComponents,
   expandOptionalParameters,
   registerSchemaPath,
@@ -451,6 +452,10 @@ async function getSpec(
         ...defaultOptions?.responses,
         ...middlewareHandler.spec.responses,
       },
+      [DEFAULT_RESPONSES]: Object.keys(defaultOptions?.responses ?? {}).filter(
+        (status) =>
+          !Object.hasOwn(middlewareHandler.spec.responses ?? {}, status),
+      ),
     };
 
     return {
@@ -464,6 +469,7 @@ async function getSpec(
   let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
   const docs: DescribeRouteOptions & Record<string, unknown> = {
     ...defaultOptions,
+    [DEFAULT_RESPONSES]: Object.keys(defaultOptions?.responses ?? {}),
     // Mark this operation as validator-derived so a default 400 validation
     // error response can be auto-injected later (see removeExcludedPaths).
     [VALIDATION_MARKER]: true,

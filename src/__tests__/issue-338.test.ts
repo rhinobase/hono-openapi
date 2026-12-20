@@ -167,3 +167,86 @@ describe("responses two specs describe for the same status", () => {
     });
   });
 });
+
+describe("responses `defaultOptions` describes", () => {
+  const jsonResponse = (schema: z.ZodType) => ({
+    content: { "application/json": { schema: resolver(schema) } },
+    description: "OK",
+  });
+
+  const defaultOptions = {
+    GET: { responses: { 200: jsonResponse(z.object({})) } },
+  };
+
+  const responseOf = async (app: Hono) => {
+    const { paths } = await generateSpecs(app, { defaultOptions });
+
+    return paths["/health"]?.get?.responses?.[200];
+  };
+
+  it("lets a route's response replace a default one", async () => {
+    const app = new Hono().get(
+      "/health",
+      describeRoute({ responses: { 200: jsonResponse(z.string()) } }),
+      (c) => c.json("ok"),
+    );
+
+    expect(await responseOf(app)).toEqual({
+      content: { "application/json": { schema: { type: "string" } } },
+      description: "OK",
+    });
+  });
+
+  it("lets a route's response replace a default one behind a middleware that describes no responses", async () => {
+    const app = new Hono().get(
+      "/health",
+      describeRoute({ tags: ["health"] }),
+      describeRoute({ responses: { 200: jsonResponse(z.string()) } }),
+      (c) => c.json("ok"),
+    );
+
+    expect(await responseOf(app)).toEqual({
+      content: { "application/json": { schema: { type: "string" } } },
+      description: "OK",
+    });
+  });
+
+  it("keeps a default response for a status nothing else describes", async () => {
+    const app = new Hono().get(
+      "/health",
+      describeRoute({ tags: ["health"] }),
+      (c) => c.json({}),
+    );
+
+    expect(await responseOf(app)).toEqual({
+      content: {
+        "application/json": {
+          schema: {
+            additionalProperties: false,
+            properties: {},
+            type: "object",
+          },
+        },
+      },
+      description: "OK",
+    });
+  });
+
+  it("still combines a middleware's and a route's response over a default one", async () => {
+    const app = new Hono().get(
+      "/health",
+      describeRoute({ responses: { 200: jsonResponse(z.number()) } }),
+      describeRoute({ responses: { 200: jsonResponse(z.string()) } }),
+      (c) => c.json("ok"),
+    );
+
+    expect(await responseOf(app)).toEqual({
+      content: {
+        "application/json": {
+          schema: { anyOf: [{ type: "number" }, { type: "string" }] },
+        },
+      },
+      description: "OK",
+    });
+  });
+});
