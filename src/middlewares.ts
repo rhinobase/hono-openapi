@@ -201,7 +201,8 @@ const isUntypedZod3Transform = (schema: Zod3Schema) =>
 /**
  * The schemas a Zod v3 schema holds: the ones in its definition, the shape of
  * an object, what a `z.lazy()` returns, and the schemas `zod-openapi`'s
- * `.openapi()` and `.extend()` link it to.
+ * `.openapi()` and `.extend()` link it to. An object's shape and a `z.lazy()`
+ * are functions, which `read` calls.
  */
 const zod3SchemasIn = (
   schema: Zod3Schema,
@@ -212,7 +213,9 @@ const zod3SchemasIn = (
   return [
     ...Object.entries(def).flatMap(([key, value]) => {
       if (key === "shape" && typeof value === "function") {
-        return Object.values(value());
+        return Object.values(
+          read(value as () => unknown) as Record<string, unknown>,
+        );
       }
 
       if (key === "getter" && typeof value === "function") {
@@ -246,16 +249,17 @@ const zod3SchemasIn = (
  */
 const untypedZod3TransformsAsInput = (roots: unknown[]) => {
   const parents = new Map<Zod3Schema, Zod3Schema[]>();
-  // A `z.lazy()` can build a new schema each time it's read, so it's read
-  // once, and its copy returns the copy of the schema checked here
-  const lazyResults = new Map<Zod3Schema, unknown>();
+  // An object's shape, as with `z.late.object()`, and a `z.lazy()` can build
+  // new schemas each time they're read, so each is read once, and its copy
+  // returns the copies of the schemas checked here
+  const results = new Map<Zod3Schema, unknown>();
   const seen = new Set(roots.filter(isZod3Schema));
   const queue = [...seen];
 
   for (const schema of queue) {
     const read = (getter: () => unknown) => {
       const result = getter();
-      lazyResults.set(schema, result);
+      results.set(schema, result);
       return result;
     };
 
@@ -306,16 +310,15 @@ const untypedZod3TransformsAsInput = (roots: unknown[]) => {
               key,
               () =>
                 Object.fromEntries(
-                  Object.entries(field()).map(([name, property]) => [
-                    name,
-                    copyOf(property),
-                  ]),
+                  Object.entries(
+                    results.get(value) as Record<string, unknown>,
+                  ).map(([name, property]) => [name, copyOf(property)]),
                 ),
             ];
           }
 
           if (key === "getter" && typeof field === "function") {
-            return [key, () => copyOf(lazyResults.get(value))];
+            return [key, () => copyOf(results.get(value))];
           }
 
           if (Array.isArray(field)) {
