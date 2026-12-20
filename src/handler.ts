@@ -40,6 +40,7 @@ import type {
 import {
   ALLOWED_METHODS,
   type AllowedMethods,
+  canonical,
   createSpecsContext,
   documentedComponents,
   expandOptionalParameters,
@@ -1136,16 +1137,6 @@ const withOutputRefs = (documentation: unknown, ctx: SpecContext) => [
       $ref: `${SCHEMA_REF}${encodeName(`${name}${OUTPUT_MARK}`)}`,
     })),
 ];
-
-/** JSON with object keys sorted, so two schemas compare by their content. */
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_key, item) =>
-    item && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(
-          Object.entries(item).toSorted(([a], [b]) => a.localeCompare(b)),
-        )
-      : item,
-  );
 
 /**
  * The first of `name`, `name2`, `name3` and so on that isn't in `used`.

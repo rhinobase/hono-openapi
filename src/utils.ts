@@ -302,6 +302,116 @@ export function clearSpecsContext() {
   specsByPathContext.clear();
 }
 
+/** JSON with object keys sorted, so two schemas compare by their content. */
+export const canonical = (value: unknown) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).toSorted(([a], [b]) => a.localeCompare(b)),
+        )
+      : item,
+  );
+
+type Response = OpenAPIV3_1.ReferenceObject | OpenAPIV3_1.ResponseObject;
+
+/** The schemas a schema stands for: each alternative of an `anyOf` that has nothing else, or the schema itself. */
+const alternatives = (schema: OpenAPIV3_1.SchemaObject) =>
+  Object.keys(schema).length === 1 && Array.isArray(schema.anyOf)
+    ? schema.anyOf
+    : [schema];
+
+const mergeSchemas = (
+  previous: OpenAPIV3_1.MediaTypeObject["schema"],
+  current: OpenAPIV3_1.MediaTypeObject["schema"],
+) => {
+  if (!previous || !current) {
+    return current ?? previous;
+  }
+
+  const schemas = [
+    ...new Map(
+      [...alternatives(previous), ...alternatives(current)].map((schema) => [
+        canonical(schema),
+        schema,
+      ]),
+    ).values(),
+  ];
+
+  return schemas.length === 1 ? schemas[0] : { anyOf: schemas };
+};
+
+const mergeContent = (
+  previous: OpenAPIV3_1.ResponseObject["content"] = {},
+  current: OpenAPIV3_1.ResponseObject["content"] = {},
+) =>
+  Object.fromEntries(
+    [...new Set([...Object.keys(previous), ...Object.keys(current)])].map(
+      (mediaType) => {
+        const before = previous[mediaType];
+        const after = current[mediaType];
+        if (!before || !after) {
+          return [mediaType, after ?? before];
+        }
+
+        const schema = mergeSchemas(before.schema, after.schema);
+
+        return [
+          mediaType,
+          { ...before, ...after, ...(schema ? { schema } : {}) },
+        ];
+      },
+    ),
+  );
+
+// Two specs can describe the same status, like a middleware's 400 and the
+// route's own 400: the route can answer with either body, so both are kept.
+const mergeResponse = (previous: Response, current: Response): Response => {
+  if (
+    "$ref" in previous ||
+    "$ref" in current ||
+    canonical(previous) === canonical(current)
+  ) {
+    return current;
+  }
+
+  // A description merged before holds its parts as paragraphs.
+  const descriptions = [
+    ...new Set(
+      [previous.description, current.description].flatMap(
+        (description) => description?.split("\n\n") ?? [],
+      ),
+    ),
+  ].filter(Boolean);
+
+  return {
+    ...previous,
+    ...current,
+    ...(descriptions.length > 0
+      ? { description: descriptions.join("\n\n") }
+      : {}),
+    ...(previous.headers || current.headers
+      ? { headers: { ...previous.headers, ...current.headers } }
+      : {}),
+    ...(previous.content || current.content
+      ? { content: mergeContent(previous.content, current.content) }
+      : {}),
+  };
+};
+
+const mergeResponses = (
+  previous: OpenAPIV3_1.ResponsesObject = {},
+  current: OpenAPIV3_1.ResponsesObject,
+) => {
+  const merged = { ...previous };
+  for (const [status, response] of Object.entries(current)) {
+    merged[status] = merged[status]
+      ? mergeResponse(merged[status], response)
+      : response;
+  }
+
+  return merged;
+};
+
 function mergeRequestBodies(
   previous: OpenAPIV3_1.OperationObject["requestBody"],
   current: OpenAPIV3_1.OperationObject["requestBody"],
@@ -378,6 +488,11 @@ function mergeSpecs(
                 prev.requestBody,
                 value as OpenAPIV3_1.OperationObject["requestBody"],
                 (spec as Record<string, unknown>)[VALIDATION_MARKER] === true,
+              );
+            } else if (key === "responses") {
+              prev.responses = mergeResponses(
+                prev.responses,
+                value as OpenAPIV3_1.ResponsesObject,
               );
             } else {
               prev[key] = {
