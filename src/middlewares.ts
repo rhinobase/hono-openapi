@@ -203,7 +203,10 @@ const isUntypedZod3Transform = (schema: Zod3Schema) =>
  * an object, what a `z.lazy()` returns, and the schemas `zod-openapi`'s
  * `.openapi()` and `.extend()` link it to.
  */
-const zod3SchemasIn = (schema: Zod3Schema) => {
+const zod3SchemasIn = (
+  schema: Zod3Schema,
+  read: (getter: () => unknown) => unknown,
+) => {
   const { zodOpenApi, ...def } = schema._def;
 
   return [
@@ -213,7 +216,7 @@ const zod3SchemasIn = (schema: Zod3Schema) => {
       }
 
       if (key === "getter" && typeof value === "function") {
-        return [value()];
+        return [read(value as () => unknown)];
       }
 
       if (Array.isArray(value)) {
@@ -243,11 +246,20 @@ const zod3SchemasIn = (schema: Zod3Schema) => {
  */
 const untypedZod3TransformsAsInput = (roots: unknown[]) => {
   const parents = new Map<Zod3Schema, Zod3Schema[]>();
+  // A `z.lazy()` can build a new schema each time it's read, so it's read
+  // once, and its copy returns the copy of the schema checked here
+  const lazyResults = new Map<Zod3Schema, unknown>();
   const seen = new Set(roots.filter(isZod3Schema));
   const queue = [...seen];
 
   for (const schema of queue) {
-    for (const child of zod3SchemasIn(schema)) {
+    const read = (getter: () => unknown) => {
+      const result = getter();
+      lazyResults.set(schema, result);
+      return result;
+    };
+
+    for (const child of zod3SchemasIn(schema, read)) {
       const childParents = parents.get(child) ?? [];
       childParents.push(schema);
       parents.set(child, childParents);
@@ -303,7 +315,7 @@ const untypedZod3TransformsAsInput = (roots: unknown[]) => {
           }
 
           if (key === "getter" && typeof field === "function") {
-            return [key, () => copyOf(field())];
+            return [key, () => copyOf(lazyResults.get(value))];
           }
 
           if (Array.isArray(field)) {

@@ -575,6 +575,60 @@ describe("a Zod v3 transformation without an output type", () => {
     });
   });
 
+  it("keeps what the other fields of a schema built in a `z.lazy()` produce", async () => {
+    const Item = z3
+      .lazy(() =>
+        z3.object({ name: trimmed(), pinned: z3.boolean().default(false) }),
+      )
+      .openapi({ ref: "Item" });
+    const app = new Hono().get(
+      "/items",
+      describeRoute({ responses: json(Item) }),
+      (c) => c.json({}),
+    );
+
+    const specs = await generateSpecs(app);
+    expect(specs.components?.schemas?.Item).toEqual({
+      properties: {
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["name", "pinned"],
+      type: "object",
+    });
+  });
+
+  it("keeps what the other fields of a recursive schema built in a `z.lazy()` produce", async () => {
+    const Item: z3.ZodType = z3
+      .lazy(() =>
+        z3.object({
+          children: z3.array(Item),
+          name: trimmed(),
+          pinned: z3.boolean().default(false),
+        }),
+      )
+      .openapi({ ref: "Item" });
+    const app = new Hono().get(
+      "/items",
+      describeRoute({ responses: json(Item) }),
+      (c) => c.json({}),
+    );
+
+    const specs = await generateSpecs(app);
+    expect(specs.components?.schemas?.Item).toEqual({
+      properties: {
+        children: {
+          items: { $ref: "#/components/schemas/Item" },
+          type: "array",
+        },
+        name: { type: "string" },
+        pinned: { default: false, type: "boolean" },
+      },
+      required: ["children", "name", "pinned"],
+      type: "object",
+    });
+  });
+
   it("keeps the input form when the resolver asks for it", async () => {
     const Pet = z3.object({
       name: trimmed(),
