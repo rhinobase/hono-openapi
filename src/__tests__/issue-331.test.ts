@@ -137,6 +137,26 @@ describe("sortParameters", () => {
     ]);
   });
 
+  it("sorts a reference to a parameter component whose name has `/` or `~`", async () => {
+    const app = new Hono().get(
+      "/pets",
+      validator(
+        "query",
+        z.object({ tag: z.string() }).meta({ id: "pets/Tag" }),
+      ),
+      validator("query", z.object({ after: z.string(), zone: z.string() })),
+      (c) => c.json([]),
+    );
+
+    const specs = await generateSpecs(app, { sortParameters: true });
+
+    expect(names(specs.paths["/pets"]?.get?.parameters)).toEqual([
+      "query:after",
+      "#/components/parameters/pets~1Tag",
+      "query:zone",
+    ]);
+  });
+
   it("puts a reference it can't resolve after the others", async () => {
     const app = new Hono().get(
       "/pets",
