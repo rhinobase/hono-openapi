@@ -293,7 +293,7 @@ export type GenerateSpecOptions = {
    *
    * @default false
    */
-  sortParameters: boolean;
+  sortParameters?: boolean;
 };
 
 type OperationId = string | ((route: RouterRoute) => string);
