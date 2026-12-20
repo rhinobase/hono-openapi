@@ -1,4 +1,10 @@
 # Changelog
+## 1.6.1
+
+### Bug Fixes 🐛
+
+- Support Hono v5, which removed checkOptionalParameter by @keonik in [#335](https://github.com/rhinobase/hono-openapi/pull/335)
+
 ## 1.6.0
 
 ### New Features ✨
