@@ -680,9 +680,9 @@ const withFreeSuffix = (
 
 /**
  * The parameter component a local `$ref` points at, with its name, looked up
- * among the generated components first and then the ones `documentation`
- * supplies. `generated` tells the two apart, since only a generated component
- * may be changed.
+ * among the ones `documentation` supplies first, as they replace generated
+ * components with the same name. `generated` tells the two apart, since only
+ * a generated component may be changed.
  */
 const parameterComponent = (
   ref: OpenAPIV3_1.ReferenceObject,
@@ -694,13 +694,13 @@ const parameterComponent = (
   }
 
   const name = decodeName(ref.$ref.slice(prefix.length));
-  const generated = ctx.components.parameters?.[name];
-  if (generated) {
-    return { generated: true, name, parameter: generated };
+  const documented = ctx.options.documentation?.components?.parameters?.[name];
+  if (documented) {
+    return { generated: false, name, parameter: documented };
   }
 
-  const documented = ctx.options.documentation?.components?.parameters?.[name];
-  return documented && { generated: false, name, parameter: documented };
+  const generated = ctx.components.parameters?.[name];
+  return generated && { generated: true, name, parameter: generated };
 };
 
 const PARAMETER_LOCATIONS = ["path", "query", "header", "cookie"];
