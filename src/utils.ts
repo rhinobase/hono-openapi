@@ -548,19 +548,19 @@ const parameterComponent = (
 };
 
 /**
- * Adds the parameters a route lists itself to the ones generated for it.
- * When both describe the same parameter, the route's own wins and takes the generated one's place.
+ * Adds `overrides` to the `base` parameters.
+ * When both describe the same parameter, the override wins and takes the other one's place.
  *
  * A `$ref` counts as the parameter it leads to, if `ctx` already has that component.
- * Otherwise a route couldn't override a generated parameter that is a component.
+ * Otherwise nothing could override a parameter that is a component.
  */
 export const overrideParameters = ({
-  generated,
-  own = [],
+  base = [],
+  overrides = [],
   ctx,
 }: {
-  generated: Parameter[];
-  own?: Parameter[];
+  base?: Parameter[];
+  overrides?: Parameter[];
   ctx: SpecContext;
 }): Parameter[] => {
   const resolve = (parameter: Parameter) =>
@@ -569,7 +569,7 @@ export const overrideParameters = ({
 
   return [
     ...new Map(
-      [...generated, ...own].map((parameter) => [
+      [...base, ...overrides].map((parameter) => [
         paramKey(resolve(parameter)),
         parameter,
       ]),

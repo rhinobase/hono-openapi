@@ -365,4 +365,101 @@ describe("describeRoute's shorthands", () => {
     expect(specs.components?.parameters).toHaveProperty("NamedSearch");
     expect(getDanglingRefs(specs)).toEqual([]);
   });
+
+  it.each([
+    ["an object", { page: 1 }],
+    ["a string", "page"],
+    ["`false`", false],
+  ])(
+    "leave a `json` or `query` that isn't a `resolver()` as it was, with %s",
+    async (_, value) => {
+      const options: Record<string, unknown> = { json: value, query: value };
+
+      const specs = await specsFor(options);
+
+      const operation = specs.paths["/pets"]?.get;
+      const expectedOperation = {
+        operationId: "getPets",
+        json: value,
+        query: value,
+        responses: { 200: { description: "Successful response" } },
+      };
+      expect(operation).toEqual(expectedOperation);
+    },
+  );
+
+  it("win over the parameters in `defaultOptions`, and keep the others", async () => {
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({ query: resolver(unnamedSearch) }),
+      (c) => c.json([]),
+    );
+
+    const specs = await generateSpecs(app, {
+      defaultOptions: {
+        GET: {
+          parameters: [
+            manualSearch,
+            { in: "header", name: "x-trace", schema: { type: "string" } },
+          ],
+        },
+      },
+    });
+
+    const parameters = specs.paths["/pets"]?.get?.parameters;
+    const expectedParameters = [
+      {
+        in: "query",
+        name: "search",
+        required: true,
+        schema: { type: "string" },
+      },
+      { in: "header", name: "x-trace", schema: { type: "string" } },
+    ];
+    expect(parameters).toEqual(expectedParameters);
+  });
+
+  it("publish the components of both a named `json` and a named `query`", async () => {
+    const specs = await specsFor({
+      json: resolver(z.object({ name: z.string() }).meta({ id: "BothBody" })),
+      query: resolver(namedSearch),
+    });
+
+    expect(specs.components?.schemas).toHaveProperty("BothBody");
+    expect(specs.components?.parameters).toHaveProperty("NamedSearch");
+    expect(getDanglingRefs(specs)).toEqual([]);
+  });
+
+  it("list a `query` field inline when its schema's name is taken by another parameter", async () => {
+    const fakeTaken = z3
+      .object({ search: z3.string() })
+      .openapi({ ref: "Taken" });
+    const fakeClashing = z3
+      .object({ limit: z3.number() })
+      .openapi({ ref: "Taken" });
+    const app = new Hono()
+      .get("/pets", describeRoute({ query: resolver(fakeTaken) }), (c) =>
+        c.json([]),
+      )
+      .get("/toys", describeRoute({ query: resolver(fakeClashing) }), (c) =>
+        c.json([]),
+      );
+
+    const specs = await generateSpecs(app);
+
+    const parameters = specs.paths["/toys"]?.get?.parameters;
+    const expectedParameters = [
+      {
+        in: "query",
+        name: "limit",
+        required: true,
+        schema: { type: "number" },
+      },
+    ];
+    expect(parameters).toEqual(expectedParameters);
+    expect(specs.components?.parameters?.Taken).toHaveProperty(
+      "name",
+      "search",
+    );
+  });
 });

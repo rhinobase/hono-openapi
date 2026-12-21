@@ -31,6 +31,7 @@ import type {
   OpenAPIPathItem,
   OpenAPIPaths,
   OperationWithResolver,
+  ResolverReturnType,
   ResponsesWithResolver,
   SchemaDirection,
   SpecContext,
@@ -449,7 +450,11 @@ async function getSpec(
       },
     };
 
-    const shorthands = await documentShorthands(tmp, ctx);
+    const shorthands = await documentShorthands({
+      options: tmp,
+      hasOwnParameters: middlewareHandler.spec.parameters !== undefined,
+      ctx,
+    });
     const resolved = await resolveSpecSchemas(shorthands.spec);
 
     return {
@@ -539,18 +544,27 @@ async function getSpec(
  *
  * - They validate nothing, so they add no 400 response.
  * - A parameter the route lists itself wins over a `query` field with the same name.
+ *   One from `defaultOptions` doesn't.
  * - `json` replaces the JSON schema of the route's `requestBody` and keeps the rest.
  *   A `requestBody` that is a `$ref` is replaced whole.
+ * - A `json` or `query` that isn't a `resolver()` is left as it is.
  */
-async function documentShorthands(
-  { json, query, ...spec }: DescribeRouteOptions,
-  ctx: SpecContext,
-) {
+async function documentShorthands({
+  options,
+  hasOwnParameters,
+  ctx,
+}: {
+  options: DescribeRouteOptions;
+  hasOwnParameters: boolean;
+  ctx: SpecContext;
+}) {
+  const spec = { ...options };
   let components: OpenAPIV3_1.ComponentsObject = {};
   let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
 
-  if (json) {
-    const result = await json.toOpenAPISchema();
+  if (isResolver(spec.json)) {
+    const result = await spec.json.toOpenAPISchema();
+    delete spec.json;
     liftSchemaDefs(result);
     const requestBody =
       spec.requestBody && "content" in spec.requestBody
@@ -573,8 +587,9 @@ async function documentShorthands(
     components = result.components ?? {};
   }
 
-  if (query) {
-    const result = await query.toOpenAPISchema();
+  if (isResolver(spec.query)) {
+    const result = await spec.query.toOpenAPISchema();
+    delete spec.query;
     liftSchemaDefs(result);
     const converted = toParameters({
       target: "query",
@@ -587,9 +602,12 @@ async function documentShorthands(
       ctx.components,
       result.components,
     );
+    const [base, overrides] = hasOwnParameters
+      ? [converted.parameters, spec.parameters]
+      : [spec.parameters, converted.parameters];
     spec.parameters = overrideParameters({
-      generated: converted.parameters,
-      own: spec.parameters,
+      base,
+      overrides,
       ctx: { ...ctx, components: knownComponents },
     });
 
@@ -606,6 +624,14 @@ async function documentShorthands(
 
   return { spec, components, unreferencedComponents };
 }
+
+/**
+ * Tells a `resolver()` from anything else.
+ * JavaScript callers can pass any value, and one bad value shouldn't fail the whole document.
+ */
+const isResolver = (value: unknown): value is ResolverReturnType =>
+  typeof (value as ResolverReturnType | null | undefined)?.toOpenAPISchema ===
+  "function";
 
 /**
  * Turns a schema into parameters, one per field.
