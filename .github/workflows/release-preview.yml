@@ -27,4 +27,5 @@ jobs:
         run: pnpm build
 
       - name: Create release preview PR
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: pnpm exec pkg-pr-new publish "."
