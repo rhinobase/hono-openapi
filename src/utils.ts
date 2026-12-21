@@ -703,6 +703,36 @@ const parameterComponent = (
   return generated && { generated: true, name, parameter: generated };
 };
 
+/**
+ * Adds `overrides` to the `base` parameters.
+ * When both describe the same parameter, the override wins and takes the other one's place.
+ *
+ * A `$ref` counts as the parameter it leads to, if `ctx` already has that component.
+ * Otherwise nothing could override a parameter that is a component.
+ */
+export const overrideParameters = ({
+  base = [],
+  overrides = [],
+  ctx,
+}: {
+  base?: Parameter[];
+  overrides?: Parameter[];
+  ctx: SpecContext;
+}): Parameter[] => {
+  const resolve = (parameter: Parameter) =>
+    ("$ref" in parameter && parameterComponent(parameter, ctx)?.parameter) ||
+    parameter;
+
+  return [
+    ...new Map(
+      [...base, ...overrides].map((parameter) => [
+        paramKey(resolve(parameter)),
+        parameter,
+      ]),
+    ).values(),
+  ];
+};
+
 const PARAMETER_LOCATIONS = ["path", "query", "header", "cookie"];
 
 /**

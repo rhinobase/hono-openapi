@@ -31,6 +31,7 @@ import type {
   OpenAPIPathItem,
   OpenAPIPaths,
   OperationWithResolver,
+  ResolverReturnType,
   ResponsesWithResolver,
   SchemaDirection,
   SpecContext,
@@ -45,6 +46,7 @@ import {
   DEFAULT_RESPONSES,
   documentedComponents,
   expandOptionalParameters,
+  overrideParameters,
   registerSchemaPath,
   removeExcludedPaths,
   setSpecComponents,
@@ -355,11 +357,7 @@ async function generatePaths<
       schema: routeSpecs,
       components = {},
       unreferencedComponents,
-    } = await getSpec(
-      middlewareHandler,
-      defaultOptionsForThisMethod,
-      ctx.components.parameters,
-    );
+    } = await getSpec(middlewareHandler, defaultOptionsForThisMethod, ctx);
 
     ctx.components = mergeComponentsObjects(
       ctx.components,
@@ -444,8 +442,8 @@ const needsBody = (
 
 async function getSpec(
   middlewareHandler: HandlerUniqueProperty,
-  defaultOptions?: Partial<DescribeRouteOptions>,
-  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"],
+  defaultOptions: Partial<DescribeRouteOptions> | undefined,
+  ctx: SpecContext,
 ) {
   // If the middleware handler has a spec, that is decribeRoute middleware
   if ("spec" in middlewareHandler) {
@@ -462,9 +460,20 @@ async function getSpec(
       ),
     };
 
+    const shorthands = await documentShorthands({
+      options: tmp,
+      hasOwnParameters: middlewareHandler.spec.parameters !== undefined,
+      ctx,
+    });
+    const resolved = await resolveSpecSchemas(shorthands.spec);
+
     return {
-      ...(await resolveSpecSchemas(tmp)),
-      unreferencedComponents: undefined,
+      schema: resolved.schema,
+      components: mergeComponentsObjects(
+        shorthands.components,
+        resolved.components,
+      ),
+      unreferencedComponents: shorthands.unreferencedComponents,
     };
   }
 
@@ -510,61 +519,13 @@ async function getSpec(
       };
     }
   } else {
-    let parameters: (
-      | OpenAPIV3_1.ParameterObject
-      | OpenAPIV3_1.ReferenceObject
-    )[] = [];
-
-    if ("$ref" in result.schema) {
-      const pos = referencedSchemaName(result.schema.$ref as string);
-
-      if (pos && result.components?.schemas?.[pos]) {
-        const schema = result.components.schemas[pos];
-
-        const generatedParameters = generateParameters(
-          middlewareHandler.target,
-          schema,
-          result.components.schemas,
-        );
-
-        const singleParameter =
-          generatedParameters.length === 1 ? generatedParameters[0] : undefined;
-        const existingParameter = parameterComponents?.[pos];
-        if (
-          singleParameter &&
-          (!existingParameter ||
-            ("in" in existingParameter &&
-              existingParameter.in === singleParameter.in &&
-              existingParameter.name === singleParameter.name))
-        ) {
-          result.components.parameters ??= {};
-          result.components.parameters[pos] = singleParameter;
-
-          // Preserve parameter references for existing single-field schemas.
-          parameters.push({
-            $ref: `#/components/parameters/${encodeName(pos)}`,
-          });
-          delete result.components.schemas[pos];
-        } else {
-          // A reference cannot name multiple parameters or different locations.
-          // Inline conflicting parameters without overwriting an earlier ref.
-          parameters = generatedParameters;
-
-          // The schema is still published when something else refers to it,
-          // but this operation doesn't, so it doesn't count as brought in by it.
-          unreferencedComponents = { schemas: { [pos]: schema } };
-          delete result.components.schemas[pos];
-        }
-      }
-    } else {
-      parameters = generateParameters(
-        middlewareHandler.target,
-        result.schema,
-        result.components?.schemas,
-      );
-    }
-
-    docs.parameters = parameters;
+    const converted = toParameters({
+      target: middlewareHandler.target,
+      result,
+      parameterComponents: ctx.components.parameters,
+    });
+    docs.parameters = converted.parameters;
+    unreferencedComponents = converted.unreferencedComponents;
   }
 
   const resolved = await resolveSpecSchemas(docs);
@@ -586,6 +547,181 @@ async function getSpec(
     ),
     unreferencedComponents,
   };
+}
+
+/**
+ * Turns the `json` and `query` shorthands into the request body and parameters they stand for.
+ * They document a route the way `validator()` would, for routes that validate some other way.
+ *
+ * - They validate nothing, so they add no 400 response.
+ * - A parameter the route lists itself wins over a `query` field with the same name.
+ *   One from `defaultOptions` doesn't.
+ * - `json` replaces the JSON schema of the route's `requestBody` and keeps the rest.
+ *   A `requestBody` that is a `$ref` is replaced whole.
+ * - A `json` or `query` that isn't a `resolver()` is left as it is.
+ */
+async function documentShorthands({
+  options,
+  hasOwnParameters,
+  ctx,
+}: {
+  options: DescribeRouteOptions;
+  hasOwnParameters: boolean;
+  ctx: SpecContext;
+}) {
+  const spec = { ...options };
+  let components: OpenAPIV3_1.ComponentsObject = {};
+  let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
+
+  if (isResolver(spec.json)) {
+    const result = await spec.json.toOpenAPISchema();
+    delete spec.json;
+    liftSchemaDefs(result);
+    const requestBody =
+      spec.requestBody && "content" in spec.requestBody
+        ? spec.requestBody
+        : undefined;
+
+    spec.requestBody = {
+      ...(needsBody(result.schema, result.components)
+        ? { required: true }
+        : {}),
+      ...requestBody,
+      content: {
+        ...requestBody?.content,
+        "application/json": {
+          ...requestBody?.content["application/json"],
+          schema: result.schema,
+        },
+      },
+    };
+    components = result.components ?? {};
+  }
+
+  if (isResolver(spec.query)) {
+    const result = await spec.query.toOpenAPISchema();
+    delete spec.query;
+    liftSchemaDefs(result);
+    const converted = toParameters({
+      target: "query",
+      result,
+      parameterComponents: ctx.components.parameters,
+    });
+
+    // Merging makes a copy, so it has to wait until `toParameters` has changed the components.
+    const knownComponents = mergeComponentsObjects(
+      ctx.components,
+      result.components,
+    );
+    const [base, overrides] = hasOwnParameters
+      ? [converted.parameters, spec.parameters]
+      : [spec.parameters, converted.parameters];
+    spec.parameters = overrideParameters({
+      base,
+      overrides,
+      ctx: { ...ctx, components: knownComponents },
+    });
+
+    // The route may have overridden the generated component, and then nothing should publish it.
+    // Listed as unreferenced, it's published only if a `$ref` in the document leads to it.
+    const { parameters: generatedComponents, ...otherComponents } =
+      result.components ?? {};
+    components = mergeComponentsObjects(components, otherComponents);
+    unreferencedComponents = mergeComponentsObjects(
+      converted.unreferencedComponents,
+      { parameters: generatedComponents },
+    );
+  }
+
+  return { spec, components, unreferencedComponents };
+}
+
+/**
+ * Tells a `resolver()` from anything else.
+ * JavaScript callers can pass any value, and one bad value shouldn't fail the whole document.
+ */
+const isResolver = (value: unknown): value is ResolverReturnType =>
+  typeof (value as ResolverReturnType | null | undefined)?.toOpenAPISchema ===
+  "function";
+
+/**
+ * Turns a schema into parameters, one per field.
+ * Shared so `validator()` and the `query` shorthand document the same schema the same way.
+ *
+ * - A named schema with one field becomes a parameter component, and the route refers to it.
+ *   If a different parameter already has that name, the field is listed inline instead.
+ * - A named schema with more fields is always listed inline: a reference names only one parameter.
+ *
+ * This changes `result.components`, so merge them only after calling it.
+ */
+function toParameters({
+  target,
+  result,
+  parameterComponents,
+}: {
+  target: string;
+  result: {
+    schema: SchemaOrReference;
+    components?: OpenAPIV3_1.ComponentsObject;
+  };
+  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"];
+}) {
+  let parameters: (
+    | OpenAPIV3_1.ParameterObject
+    | OpenAPIV3_1.ReferenceObject
+  )[] = [];
+  let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
+
+  if ("$ref" in result.schema) {
+    const pos = referencedSchemaName(result.schema.$ref as string);
+
+    if (pos && result.components?.schemas?.[pos]) {
+      const schema = result.components.schemas[pos];
+
+      const generatedParameters = generateParameters(
+        target,
+        schema,
+        result.components.schemas,
+      );
+
+      const singleParameter =
+        generatedParameters.length === 1 ? generatedParameters[0] : undefined;
+      const existingParameter = parameterComponents?.[pos];
+      if (
+        singleParameter &&
+        (!existingParameter ||
+          ("in" in existingParameter &&
+            existingParameter.in === singleParameter.in &&
+            existingParameter.name === singleParameter.name))
+      ) {
+        result.components.parameters ??= {};
+        result.components.parameters[pos] = singleParameter;
+
+        // Preserve parameter references for existing single-field schemas.
+        parameters.push({
+          $ref: `#/components/parameters/${encodeName(pos)}`,
+        });
+        delete result.components.schemas[pos];
+      } else {
+        // A reference cannot name multiple parameters or different locations.
+        // Inline conflicting parameters without overwriting an earlier ref.
+        parameters = generatedParameters;
+
+        // The schema is still published when something else refers to it,
+        // but this operation doesn't, so it doesn't count as brought in by it.
+        unreferencedComponents = { schemas: { [pos]: schema } };
+        delete result.components.schemas[pos];
+      }
+    }
+  } else {
+    parameters = generateParameters(
+      target,
+      result.schema,
+      result.components?.schemas,
+    );
+  }
+
+  return { parameters, unreferencedComponents };
 }
 
 /**
