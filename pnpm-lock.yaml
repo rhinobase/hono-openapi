@@ -23,8 +23,8 @@ importers:
         specifier: ^0.4.1
         version: 0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       '@standard-community/standard-openapi':
-        specifier: ^0.2.12
-        version: 0.2.12(@standard-community/standard-json@0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.0.0)(arktype@2.1.22)(effect@3.22.1)(openapi-types@12.1.3)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-openapi@4.2.4(zod@3.25.76))(zod@3.25.76)
+        specifier: ^0.2.13
+        version: 0.2.13(@standard-community/standard-json@0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.0.0)(arktype@2.1.22)(effect@3.22.1)(openapi-types@12.1.3)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-openapi@4.2.4(zod@3.25.76))(zod@3.25.76)
       '@standard-schema/spec':
         specifier: ^1.0.0
         version: 1.0.0
@@ -553,8 +553,8 @@ packages:
       zod-to-json-schema:
         optional: true
 
-  '@standard-community/standard-openapi@0.2.12':
-    resolution: {integrity: sha512-8yz8lRRSovh4RgRx3kUAB3Y3hyaEKposhaNeEyQPlLFAniP1QLVVvhSomBW1twdOjaXCH45f8BqAHKCWTdTYCQ==}
+  '@standard-community/standard-openapi@0.2.13':
+    resolution: {integrity: sha512-2wcSlepMf7WxYU6ASpgU2do0/+czEfKBG8fEf3ZvY/luYUEAXr5BJY4INVbHsJMWQObJ3AHt0IQshIz6xH1DIQ==}
     peerDependencies:
       '@standard-community/standard-json': ^0.4.1
       '@standard-schema/spec': ^1.0.0
@@ -1362,7 +1362,7 @@ snapshots:
       zod: 3.25.76
       zod-to-json-schema: 3.25.2(zod@3.25.76)
 
-  '@standard-community/standard-openapi@0.2.12(@standard-community/standard-json@0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.0.0)(arktype@2.1.22)(effect@3.22.1)(openapi-types@12.1.3)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-openapi@4.2.4(zod@3.25.76))(zod@3.25.76)':
+  '@standard-community/standard-openapi@0.2.13(@standard-community/standard-json@0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.0.0)(arktype@2.1.22)(effect@3.22.1)(openapi-types@12.1.3)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-openapi@4.2.4(zod@3.25.76))(zod@3.25.76)':
     dependencies:
       '@standard-community/standard-json': 0.4.1(@standard-schema/spec@1.0.0)(@types/json-schema@7.0.15)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.8.3)))(arktype@2.1.22)(effect@3.22.1)(sury@10.0.4)(typebox@1.0.17)(valibot@1.5.0(typescript@5.8.3))(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       '@standard-schema/spec': 1.0.0
