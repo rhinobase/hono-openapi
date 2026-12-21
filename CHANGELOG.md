@@ -1,4 +1,37 @@
 # Changelog
+## 1.7.0
+
+### New Features ✨
+
+- (openapi) Add `sortParameters` for a stable parameter order by @MichaelDeBoey in [#332](https://github.com/rhinobase/hono-openapi/pull/332)
+- (validator) Document the 400 a validator's hook sends by @MichaelDeBoey in [#330](https://github.com/rhinobase/hono-openapi/pull/330)
+
+### Bug Fixes 🐛
+
+#### Openapi
+
+- Resolve published parameter overrides by @MathurAditya724 in [#341](https://github.com/rhinobase/hono-openapi/pull/341)
+- Preserve response specification extensions by @MathurAditya724 in [#340](https://github.com/rhinobase/hono-openapi/pull/340)
+- Document a bare Zod v3 `.transform()` response as input by @MichaelDeBoey in [#326](https://github.com/rhinobase/hono-openapi/pull/326)
+- Keep a middleware's response when the route describes the same status by @MichaelDeBoey in [#339](https://github.com/rhinobase/hono-openapi/pull/339)
+- Let documented components replace generated ones by @MichaelDeBoey in [#320](https://github.com/rhinobase/hono-openapi/pull/320)
+- Convert ArkType response schemas as output by @MichaelDeBoey in [#324](https://github.com/rhinobase/hono-openapi/pull/324)
+- Decide a `hide` function for each request by @MichaelDeBoey in [#307](https://github.com/rhinobase/hono-openapi/pull/307)
+- Keep the parameters of a schema named with `/` or `~` by @MichaelDeBoey in [#334](https://github.com/rhinobase/hono-openapi/pull/334)
+
+#### Validator
+
+- Prefer hook responses over default fallbacks by @MathurAditya724 in [#342](https://github.com/rhinobase/hono-openapi/pull/342)
+- Leave a body optional when its name has `/` or `~` by @MichaelDeBoey in [#322](https://github.com/rhinobase/hono-openapi/pull/322)
+
+#### Other
+
+- (deps) Require Standard OpenAPI 0.2.13 by @MathurAditya724 in [#344](https://github.com/rhinobase/hono-openapi/pull/344)
+
+### Internal Changes 🔧
+
+- Avoid duplicate push and pull request previews by @MathurAditya724 in [#343](https://github.com/rhinobase/hono-openapi/pull/343)
+
 ## 1.6.1
 
 ### Bug Fixes 🐛
