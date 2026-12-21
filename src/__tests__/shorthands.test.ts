@@ -13,10 +13,7 @@ const specsFor = (spec: DescribeRouteOptions) =>
     new Hono().get("/pets", describeRoute(spec), (c) => c.json([])),
   );
 
-/**
- * Returns every `$ref` in the document, as `type/name`, that names a component
- * the document doesn't have.
- */
+/** Returns the `$ref`s that point at a component the document doesn't have, as `type/name`. */
 const getDanglingRefs = (specs: OpenAPIDocument) =>
   componentRefs(specs).filter((ref) => {
     const [type, ...name] = ref.split("/");

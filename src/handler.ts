@@ -538,12 +538,13 @@ async function getSpec(
 }
 
 /**
- * `spec` with its `json` and `query` shorthands turned into the request body
- * and query parameters that `validator()` documents for those targets. They
- * validate nothing, so unlike `validator()` they don't add a 400 response.
- * A parameter the route lists itself wins over a `query` field of the same
- * name, and the route's own `requestBody` keeps everything but its JSON schema.
- * A `requestBody` that is a `$ref` is replaced, as `validator()` replaces it.
+ * Turns the `json` and `query` shorthands into the request body and parameters they stand for.
+ * They document a route the way `validator()` would, for routes that validate some other way.
+ *
+ * - They validate nothing, so they add no 400 response.
+ * - A parameter the route lists itself wins over a `query` field with the same name.
+ * - `json` replaces the JSON schema of the route's `requestBody` and keeps the rest.
+ *   A `requestBody` that is a `$ref` is replaced whole.
  */
 async function documentShorthands(
   { json, query, ...spec }: DescribeRouteOptions,
@@ -586,8 +587,7 @@ async function documentShorthands(
     });
 
     spec.parameters = mergeParameters(converted.parameters, spec.parameters);
-    // Merged only after the conversion, which moves a named schema from
-    // `schemas` to `parameters`.
+    // Merging makes a copy, so it has to wait until `toParameters` has changed the components.
     components = mergeComponentsObjects(components, result.components);
     unreferencedComponents = converted.unreferencedComponents;
   }
@@ -596,11 +596,14 @@ async function documentShorthands(
 }
 
 /**
- * The parameters a `target` schema documents, one per field. A named schema
- * with one field becomes a parameter component that the operation refers to.
- * A named schema with more fields is listed inline, since a reference names
- * only one parameter. Either way the named schema leaves `result.components`,
- * so callers merge those only after this.
+ * Turns a schema into parameters, one per field.
+ * Shared so `validator()` and the `query` shorthand document the same schema the same way.
+ *
+ * - A named schema with one field becomes a parameter component, and the route refers to it.
+ *   If a different parameter already has that name, the field is listed inline instead.
+ * - A named schema with more fields is always listed inline: a reference names only one parameter.
+ *
+ * This changes `result.components`, so merge them only after calling it.
  */
 function toParameters({
   target,

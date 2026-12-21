@@ -245,8 +245,8 @@ export type GenerateSpecOptions = {
   excludeTags: string[];
 
   /**
-   * Default options for `describeRoute` method. A route's request body and
-   * query are its own, so they take no `json` or `query` shorthand.
+   * Default options for `describeRoute` method.
+   * They can't include `json` or `query`, which describe a single route.
    */
   defaultOptions: Partial<
     Record<AllowedMethods | "ALL", Omit<DescribeRouteOptions, "json" | "query">>
@@ -318,15 +318,15 @@ export type DescribeRouteOptions = Omit<
     | boolean
     | ((props: { c?: Context; method: string; path: string }) => boolean);
   /**
-   * Documents the JSON request body as `validator("json", schema)` would, for
-   * a route that validates it some other way. Takes a `resolver()`. It
-   * validates nothing, so it adds no 400 response.
+   * Documents the JSON request body from a `resolver()`, the way `validator("json", schema)` would.
+   * Use it when the route validates its body some other way.
+   * It validates nothing, so it adds no 400 response.
    */
   json?: ResolverReturnType;
   /**
-   * Documents the query parameters as `validator("query", schema)` would, for
-   * a route that validates them some other way. Takes a `resolver()`. It
-   * validates nothing, so it adds no 400 response.
+   * Documents the query parameters from a `resolver()`, the way `validator("query", schema)` would.
+   * Use it when the route validates its query some other way.
+   * It validates nothing, so it adds no 400 response.
    */
   query?: ResolverReturnType;
   /**

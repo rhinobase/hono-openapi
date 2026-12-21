@@ -203,8 +203,9 @@ const paramKey = (param: Parameter) =>
   "$ref" in param ? param.$ref : `${param.in} ${param.name}`;
 
 /**
- * The parameters in order, one per location and name, or per `$ref`. A later
- * one replaces an earlier one, in the earlier one's place.
+ * Merges lists of parameters, so each parameter appears once.
+ * Two parameters are the same when they share a location and name, or a `$ref`.
+ * The later one wins, and takes the earlier one's place in the order.
  */
 export function mergeParameters(
   ...params: (Parameter[] | undefined)[]
