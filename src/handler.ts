@@ -43,7 +43,7 @@ import {
   createSpecsContext,
   documentedComponents,
   expandOptionalParameters,
-  mergeParameters,
+  overrideParameters,
   registerSchemaPath,
   removeExcludedPaths,
   setSpecComponents,
@@ -350,11 +350,7 @@ async function generatePaths<
       schema: routeSpecs,
       components = {},
       unreferencedComponents,
-    } = await getSpec(
-      middlewareHandler,
-      defaultOptionsForThisMethod,
-      ctx.components.parameters,
-    );
+    } = await getSpec(middlewareHandler, defaultOptionsForThisMethod, ctx);
 
     ctx.components = mergeComponentsObjects(
       ctx.components,
@@ -439,8 +435,8 @@ const needsBody = (
 
 async function getSpec(
   middlewareHandler: HandlerUniqueProperty,
-  defaultOptions?: Partial<DescribeRouteOptions>,
-  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"],
+  defaultOptions: Partial<DescribeRouteOptions> | undefined,
+  ctx: SpecContext,
 ) {
   // If the middleware handler has a spec, that is decribeRoute middleware
   if ("spec" in middlewareHandler) {
@@ -453,7 +449,7 @@ async function getSpec(
       },
     };
 
-    const shorthands = await documentShorthands(tmp, parameterComponents);
+    const shorthands = await documentShorthands(tmp, ctx);
     const resolved = await resolveSpecSchemas(shorthands.spec);
 
     return {
@@ -510,7 +506,7 @@ async function getSpec(
     const converted = toParameters({
       target: middlewareHandler.target,
       result,
-      parameterComponents,
+      parameterComponents: ctx.components.parameters,
     });
     docs.parameters = converted.parameters;
     unreferencedComponents = converted.unreferencedComponents;
@@ -548,7 +544,7 @@ async function getSpec(
  */
 async function documentShorthands(
   { json, query, ...spec }: DescribeRouteOptions,
-  parameterComponents?: OpenAPIV3_1.ComponentsObject["parameters"],
+  ctx: SpecContext,
 ) {
   let components: OpenAPIV3_1.ComponentsObject = {};
   let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
@@ -583,13 +579,29 @@ async function documentShorthands(
     const converted = toParameters({
       target: "query",
       result,
-      parameterComponents,
+      parameterComponents: ctx.components.parameters,
     });
 
-    spec.parameters = mergeParameters(converted.parameters, spec.parameters);
     // Merging makes a copy, so it has to wait until `toParameters` has changed the components.
-    components = mergeComponentsObjects(components, result.components);
-    unreferencedComponents = converted.unreferencedComponents;
+    const knownComponents = mergeComponentsObjects(
+      ctx.components,
+      result.components,
+    );
+    spec.parameters = overrideParameters({
+      generated: converted.parameters,
+      own: spec.parameters,
+      ctx: { ...ctx, components: knownComponents },
+    });
+
+    // The route may have overridden the generated component, and then nothing should publish it.
+    // Listed as unreferenced, it's published only if a `$ref` in the document leads to it.
+    const { parameters: generatedComponents, ...otherComponents } =
+      result.components ?? {};
+    components = mergeComponentsObjects(components, otherComponents);
+    unreferencedComponents = mergeComponentsObjects(
+      converted.unreferencedComponents,
+      { parameters: generatedComponents },
+    );
   }
 
   return { spec, components, unreferencedComponents };

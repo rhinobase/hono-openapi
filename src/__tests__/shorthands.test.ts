@@ -8,6 +8,17 @@ import { describeRoute, resolver } from "../middlewares.js";
 import { componentRefs, decodeName } from "../references.js";
 import type { DescribeRouteOptions, OpenAPIDocument } from "../types.js";
 
+const unnamedSearch = z.object({ search: z.string() });
+// Zod v4 refuses to register an `id` twice, so the tests share these.
+const namedSearch = unnamedSearch.meta({ id: "NamedSearch" });
+const slashNamedSearch = unnamedSearch.meta({ id: "pets/NamedSearch" });
+const manualSearch = {
+  in: "query",
+  name: "search",
+  description: "My override",
+  schema: { type: "string" },
+} as const;
+
 const specsFor = (spec: DescribeRouteOptions) =>
   generateSpecs(
     new Hono().get("/pets", describeRoute(spec), (c) => c.json([])),
@@ -197,17 +208,44 @@ describe("describeRoute's shorthands", () => {
     expect(specs.components).toEqual({});
   });
 
-  it("keep a parameter the route describes over the `query` field of the same name", async () => {
-    const search = {
-      in: "query",
-      name: "search",
-      description: "Text to find",
-      schema: { type: "string" },
-    } as const;
+  it.each([
+    ["an unnamed schema", unnamedSearch],
+    ["a named Zod v4 schema", namedSearch],
+    [
+      "a named Zod v3 schema",
+      z3.object({ search: z3.string() }).openapi({ ref: "Search" }),
+    ],
+    ["a name with `/`", slashNamedSearch],
+  ])(
+    "keep only the route's own parameter over the same `query` field, with %s",
+    async (_, schema) => {
+      const specs = await specsFor({
+        parameters: [manualSearch],
+        query: resolver(schema),
+      });
 
+      const parameters = specs.paths["/pets"]?.get?.parameters;
+      const expectedParameters = [
+        {
+          in: "query",
+          name: "search",
+          description: "My override",
+          schema: { type: "string" },
+        },
+      ];
+      expect(parameters).toEqual(expectedParameters);
+      expect(specs.components).toEqual({});
+    },
+  );
+
+  it("keep the other fields of a named `query` schema when the route overrides one", async () => {
     const specs = await specsFor({
-      parameters: [search],
-      query: resolver(z.object({ search: z.string(), limit: z.number() })),
+      parameters: [manualSearch],
+      query: resolver(
+        z
+          .object({ search: z.string(), limit: z.number() })
+          .meta({ id: "Filter" }),
+      ),
     });
 
     const parameters = specs.paths["/pets"]?.get?.parameters;
@@ -215,7 +253,7 @@ describe("describeRoute's shorthands", () => {
       {
         in: "query",
         name: "search",
-        description: "Text to find",
+        description: "My override",
         schema: { type: "string" },
       },
       {
@@ -226,5 +264,105 @@ describe("describeRoute's shorthands", () => {
       },
     ];
     expect(parameters).toEqual(expectedParameters);
+  });
+
+  it.each([
+    [
+      "name",
+      { ...manualSearch, name: "sort" },
+      {
+        in: "query",
+        name: "sort",
+        description: "My override",
+        schema: { type: "string" },
+      },
+    ],
+    [
+      "location",
+      { ...manualSearch, in: "header" },
+      {
+        in: "header",
+        name: "search",
+        description: "My override",
+        schema: { type: "string" },
+      },
+    ],
+  ])(
+    "keep a named `query` schema's parameter next to one with another %s",
+    async (_, otherParameter, expectedOtherParameter) => {
+      const specs = await specsFor({
+        parameters: [otherParameter],
+        query: resolver(namedSearch),
+      });
+
+      const parameters = specs.paths["/pets"]?.get?.parameters;
+      const expectedParameters = [
+        { $ref: "#/components/parameters/NamedSearch" },
+        expectedOtherParameter,
+      ];
+      expect(parameters).toEqual(expectedParameters);
+      expect(getDanglingRefs(specs)).toEqual([]);
+    },
+  );
+
+  it("keep the route's own `$ref` over the `query` field it leads to", async () => {
+    const app = new Hono().get(
+      "/pets",
+      describeRoute({
+        parameters: [{ $ref: "#/components/parameters/SharedSearch" }],
+        query: resolver(unnamedSearch),
+      }),
+      (c) => c.json([]),
+    );
+
+    const specs = await generateSpecs(app, {
+      documentation: {
+        components: { parameters: { SharedSearch: manualSearch } },
+      },
+    });
+
+    const parameters = specs.paths["/pets"]?.get?.parameters;
+    const expectedParameters = [
+      { $ref: "#/components/parameters/SharedSearch" },
+    ];
+    expect(parameters).toEqual(expectedParameters);
+  });
+
+  it("refer to a named `query` schema once when the route refers to it too", async () => {
+    const specs = await specsFor({
+      parameters: [{ $ref: "#/components/parameters/NamedSearch" }],
+      query: resolver(namedSearch),
+    });
+
+    const parameters = specs.paths["/pets"]?.get?.parameters;
+    const expectedParameters = [
+      { $ref: "#/components/parameters/NamedSearch" },
+    ];
+    expect(parameters).toEqual(expectedParameters);
+    expect(getDanglingRefs(specs)).toEqual([]);
+  });
+
+  it("still publish an overridden parameter that another route refers to", async () => {
+    const app = new Hono()
+      .get(
+        "/pets",
+        describeRoute({
+          parameters: [manualSearch],
+          query: resolver(namedSearch),
+        }),
+        (c) => c.json([]),
+      )
+      .get(
+        "/toys",
+        describeRoute({
+          parameters: [{ $ref: "#/components/parameters/NamedSearch" }],
+        }),
+        (c) => c.json([]),
+      );
+
+    const specs = await generateSpecs(app);
+
+    expect(specs.components?.parameters).toHaveProperty("NamedSearch");
+    expect(getDanglingRefs(specs)).toEqual([]);
   });
 });

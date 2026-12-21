@@ -202,14 +202,7 @@ type Parameter = OpenAPIV3_1.ReferenceObject | OpenAPIV3_1.ParameterObject;
 const paramKey = (param: Parameter) =>
   "$ref" in param ? param.$ref : `${param.in} ${param.name}`;
 
-/**
- * Merges lists of parameters, so each parameter appears once.
- * Two parameters are the same when they share a location and name, or a `$ref`.
- * The later one wins, and takes the earlier one's place in the order.
- */
-export function mergeParameters(
-  ...params: (Parameter[] | undefined)[]
-): Parameter[] {
+function mergeParameters(...params: (Parameter[] | undefined)[]): Parameter[] {
   const merged = params
     .flatMap((x) => x ?? [])
     .reduce((acc, param) => {
@@ -552,6 +545,36 @@ const parameterComponent = (
 
   const documented = ctx.options.documentation?.components?.parameters?.[name];
   return documented && { generated: false, name, parameter: documented };
+};
+
+/**
+ * Adds the parameters a route lists itself to the ones generated for it.
+ * When both describe the same parameter, the route's own wins and takes the generated one's place.
+ *
+ * A `$ref` counts as the parameter it leads to, if `ctx` already has that component.
+ * Otherwise a route couldn't override a generated parameter that is a component.
+ */
+export const overrideParameters = ({
+  generated,
+  own = [],
+  ctx,
+}: {
+  generated: Parameter[];
+  own?: Parameter[];
+  ctx: SpecContext;
+}): Parameter[] => {
+  const resolve = (parameter: Parameter) =>
+    ("$ref" in parameter && parameterComponent(parameter, ctx)?.parameter) ||
+    parameter;
+
+  return [
+    ...new Map(
+      [...generated, ...own].map((parameter) => [
+        paramKey(resolve(parameter)),
+        parameter,
+      ]),
+    ).values(),
+  ];
 };
 
 const PARAMETER_LOCATIONS = ["path", "query", "header", "cookie"];
