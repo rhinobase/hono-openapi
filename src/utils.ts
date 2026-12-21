@@ -797,12 +797,25 @@ export function removeExcludedPaths(paths: OpenAPIPaths, ctx: SpecContext) {
       // auto-generated path params) must NOT trigger it.
       const hasValidation = schema[VALIDATION_MARKER] === true;
       delete schema[VALIDATION_MARKER];
+      const defaultResponses = schema[DEFAULT_RESPONSES] as
+        | string[]
+        | undefined;
       delete schema[DEFAULT_RESPONSES];
       // The 400 a route's validator documents for its hook, which wins over
       // `defaultValidationErrorResponse`.
       const validatorErrorResponse =
         schema[VALIDATION_ERROR_RESPONSE]?.response;
       delete schema[VALIDATION_ERROR_RESPONSE];
+
+      // A validator's hook description overrides a fallback, but a 400 the
+      // route explicitly describes still wins, including over `false`.
+      if (
+        validatorErrorResponse !== undefined &&
+        defaultResponses?.includes("400") &&
+        schema.responses
+      ) {
+        delete schema.responses["400"];
+      }
 
       if (schema.parameters && isExpandedOperation(schema)) {
         // A path parameter only exists on a path that has it, and is always
