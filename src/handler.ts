@@ -206,7 +206,11 @@ export async function generateSpecs<
 
   // Resolve any resolver() objects inside documentation.components.responses.
   const resolvedDocumentation = documentation.components?.responses
-    ? await resolveResponseSchemas(documentation.components.responses)
+    ? await resolveResponseSchemas(
+        documentation.components.responses,
+        "output",
+        true,
+      )
     : undefined;
   if (resolvedDocumentation && documentation.components) {
     documentation.components.responses = resolvedDocumentation.responses;
@@ -920,12 +924,14 @@ async function resolveContentSchemas(
 async function resolveResponseSchemas(
   responses: ResponsesWithResolver,
   direction: SchemaDirection = "output",
+  componentNames = false,
 ) {
   let components: OpenAPIV3_1.ComponentsObject = {};
   const resolvedResponses: OpenAPIV3_1.ResponsesObject = {};
 
   for (const [key, response] of Object.entries(responses)) {
     if (
+      (!componentNames && key.startsWith("x-")) ||
       !response ||
       "$ref" in response ||
       (!response.content && !response.headers)
@@ -959,7 +965,11 @@ async function resolveResponseSchemas(
   if (direction === "input") {
     return { responses: resolvedResponses, components };
   }
-  const marked = markAsOutput(resolvedResponses, components, true);
+  const marked = markAsOutput(
+    resolvedResponses,
+    components,
+    componentNames ? true : "responses",
+  );
   return { responses: marked.value, components: marked.components };
 }
 
@@ -1101,7 +1111,7 @@ const inputName = (output: string) => output.slice(0, -OUTPUT_MARK.length);
 const markAsOutput = <T>(
   value: T,
   components: OpenAPIV3_1.ComponentsObject,
-  isMap = false,
+  isMap: boolean | "responses" = false,
 ) => {
   const schemas = components.schemas ?? {};
   const mark = (name: string) =>

@@ -80,11 +80,22 @@ const REFERENCE_MAPS = new Set([
   "dependencies",
 ]);
 
+// A Responses Object has status keys and extensions; components.responses
+// has component names, including names that happen to start with `x-`.
+type ReferenceMap = boolean | "responses" | "components";
+
+const referenceMap = (key: string, parent: ReferenceMap): ReferenceMap =>
+  parent === "components"
+    ? true
+    : key === "components" || key === "responses"
+      ? key
+      : REFERENCE_MAPS.has(key);
+
 /** Visits document references, skipping payload data and extension values. */
 const mapReferences = <T>(
   value: T,
   reference: (target: string, mapping: boolean) => string,
-  isMap = false,
+  isMap: ReferenceMap = false,
 ): T => {
   if (Array.isArray(value)) {
     return value.map((item) => mapReferences(item, reference)) as T;
@@ -95,7 +106,10 @@ const mapReferences = <T>(
 
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => {
-      if (isMap) {
+      if (isMap === "responses" && key.startsWith("x-")) {
+        return [key, item];
+      }
+      if (isMap === true || isMap === "responses") {
         return [key, mapReferences(item, reference)];
       }
       // Schema examples are an array of payloads; OpenAPI examples are a map
@@ -124,7 +138,7 @@ const mapReferences = <T>(
           },
         ];
       }
-      return [key, mapReferences(item, reference, REFERENCE_MAPS.has(key))];
+      return [key, mapReferences(item, reference, referenceMap(key, isMap))];
     }),
   ) as T;
 };
@@ -294,7 +308,7 @@ export const schemaRefs = (
  */
 const documentSchemaRefs = (
   value: unknown,
-  isMap = false,
+  isMap: ReferenceMap = false,
 ): [string, Polarity][] => {
   if (Array.isArray(value)) {
     return value.flatMap((item) => documentSchemaRefs(item));
@@ -304,7 +318,10 @@ const documentSchemaRefs = (
   }
 
   return Object.entries(value).flatMap(([key, item]) => {
-    if (isMap) {
+    if (isMap === "responses" && key.startsWith("x-")) {
+      return [];
+    }
+    if (isMap === true || isMap === "responses") {
       return documentSchemaRefs(item);
     }
     if (LITERAL_FIELDS.has(key) || key.startsWith("x-") || key === "examples") {
@@ -313,7 +330,7 @@ const documentSchemaRefs = (
     if (key === "schema") {
       return schemaRefs(item, 1);
     }
-    return documentSchemaRefs(item, REFERENCE_MAPS.has(key));
+    return documentSchemaRefs(item, referenceMap(key, isMap));
   });
 };
 
@@ -342,7 +359,7 @@ export const schemaPolarities = (
 export const renameSchemaRefs = <T>(
   value: T,
   rename: (name: string) => string | undefined,
-  isMap = false,
+  isMap: ReferenceMap = false,
 ): T =>
   mapReferences(
     value,
