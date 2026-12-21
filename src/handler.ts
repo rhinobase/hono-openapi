@@ -40,7 +40,9 @@ import type {
 import {
   ALLOWED_METHODS,
   type AllowedMethods,
+  canonical,
   createSpecsContext,
+  DEFAULT_RESPONSES,
   documentedComponents,
   expandOptionalParameters,
   registerSchemaPath,
@@ -450,6 +452,10 @@ async function getSpec(
         ...defaultOptions?.responses,
         ...middlewareHandler.spec.responses,
       },
+      [DEFAULT_RESPONSES]: Object.keys(defaultOptions?.responses ?? {}).filter(
+        (status) =>
+          !Object.hasOwn(middlewareHandler.spec.responses ?? {}, status),
+      ),
     };
 
     return {
@@ -463,6 +469,7 @@ async function getSpec(
   let unreferencedComponents: OpenAPIV3_1.ComponentsObject | undefined;
   const docs: DescribeRouteOptions & Record<string, unknown> = {
     ...defaultOptions,
+    [DEFAULT_RESPONSES]: Object.keys(defaultOptions?.responses ?? {}),
     // Mark this operation as validator-derived so a default 400 validation
     // error response can be auto-injected later (see removeExcludedPaths).
     [VALIDATION_MARKER]: true,
@@ -1136,16 +1143,6 @@ const withOutputRefs = (documentation: unknown, ctx: SpecContext) => [
       $ref: `${SCHEMA_REF}${encodeName(`${name}${OUTPUT_MARK}`)}`,
     })),
 ];
-
-/** JSON with object keys sorted, so two schemas compare by their content. */
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_key, item) =>
-    item && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(
-          Object.entries(item).toSorted(([a], [b]) => a.localeCompare(b)),
-        )
-      : item,
-  );
 
 /**
  * The first of `name`, `name2`, `name3` and so on that isn't in `used`.
