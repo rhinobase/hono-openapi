@@ -425,7 +425,9 @@ const mergeResponses = (
       merged[status] = response;
       defaulted.delete(status);
     } else {
-      merged[status] = mergeResponse(merged[status], response);
+      merged[status] = status.startsWith("x-")
+        ? response
+        : mergeResponse(merged[status], response);
     }
   }
 
@@ -893,8 +895,12 @@ export function removeExcludedPaths(paths: OpenAPIPaths, ctx: SpecContext) {
         schema.parameters = sortParameters(schema.parameters, key, ctx);
       }
 
-      if (!schema.responses || Object.keys(schema.responses).length === 0) {
+      if (
+        !schema.responses ||
+        Object.keys(schema.responses).every((status) => status.startsWith("x-"))
+      ) {
         schema.responses = {
+          ...schema.responses,
           200: { description: "Successful response" },
         };
       }
