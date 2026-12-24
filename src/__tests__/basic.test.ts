@@ -88,6 +88,44 @@ describe("path parameters", () => {
   });
 });
 
+describe("path parameters with a custom regex", () => {
+  it("should keep a slash inside the regex as part of the parameter", async () => {
+    const app = new Hono()
+      .get(
+        "/files/:path{.+/.+}",
+        describeRoute({ responses: { 200: { description: "OK" } } }),
+        async (c) => c.json({ path: c.req.param("path") }),
+      )
+      .get(
+        "/archive/:date{[0-9]+/[0-9]+}?",
+        describeRoute({ responses: { 200: { description: "OK" } } }),
+        async (c) => c.json({ date: c.req.param("date") }),
+      );
+
+    const specs = await generateSpecs(app);
+
+    expect(Object.keys(specs.paths)).toEqual([
+      "/files/{path}",
+      "/archive",
+      "/archive/{date}",
+    ]);
+    expect(specs.paths["/files/{path}"]?.get).toMatchObject({
+      operationId: "getFilesByPath",
+      parameters: [
+        {
+          name: "path",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+        },
+      ],
+    });
+    expect(specs.paths["/archive/{date}"]?.get?.parameters).toMatchObject([
+      { name: "date", in: "path", required: true },
+    ]);
+  });
+});
+
 describe("path context matching", () => {
   it("should not apply describeRoute context from one router to unrelated routes with same trailing path", async () => {
     // Reproduces https://github.com/rhinobase/hono-openapi/issues/143
