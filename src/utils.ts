@@ -55,6 +55,32 @@ export const ALLOWED_METHODS = [
 
 export type AllowedMethods = (typeof ALLOWED_METHODS)[number];
 
+/**
+ * Splits a Hono route path into its segments. A slash inside a parameter's
+ * custom regex (`/:path{.+/.+}`) belongs to that parameter, so it does not
+ * start a new segment.
+ */
+const splitPath = (path: string) => {
+  const segments: string[] = [];
+  let segment = "";
+  let depth = 0;
+
+  for (const char of path) {
+    if (char === "{") depth++;
+    else if (char === "}" && depth > 0) depth--;
+
+    if (char === "/" && depth === 0) {
+      segments.push(segment);
+      segment = "";
+    } else {
+      segment += char;
+    }
+  }
+  segments.push(segment);
+
+  return segments;
+};
+
 const toOpenAPIPathSegment = (segment: string) => {
   let tmp = segment;
 
@@ -80,7 +106,7 @@ const toOpenAPIPathSegment = (segment: string) => {
 };
 
 const toOpenAPIPath = (path: string) =>
-  path.split("/").map(toOpenAPIPathSegment).join("/");
+  splitPath(path).map(toOpenAPIPathSegment).join("/");
 
 const toPascalCase = (text: string) =>
   text
@@ -94,7 +120,7 @@ const generateOperationId = (route: RouterRoute) => {
 
   if (route.path === "/") return `${operationId}Index`;
 
-  for (const segment of route.path.split("/")) {
+  for (const segment of splitPath(route.path)) {
     const openApiPathSegment = toOpenAPIPathSegment(segment);
     if (openApiPathSegment.charCodeAt(0) === 123) {
       operationId += `By${toPascalCase(openApiPathSegment.slice(1, -1))}`;
@@ -117,8 +143,7 @@ const generatedOperationIds = new WeakMap<object, string>();
 const derivedOperationIds = new WeakMap<object, string>();
 
 const pathParameterNames = (path: string) =>
-  path
-    .split("/")
+  splitPath(path)
     .filter((segment) => segment.startsWith(":"))
     .map((segment) => toOpenAPIPathSegment(segment).slice(1, -1));
 
@@ -136,7 +161,7 @@ const optionalParameterPaths = (path: string): string[] | null => {
   const results: string[] = [];
   let basePath = "";
 
-  for (const segment of path.split("/")) {
+  for (const segment of splitPath(path)) {
     if (!segment.includes(":")) {
       if (segment !== "") basePath += `/${segment}`;
     } else if (segment.endsWith("?")) {
