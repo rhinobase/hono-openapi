@@ -45,6 +45,7 @@ import {
   DEFAULT_RESPONSES,
   documentedComponents,
   expandOptionalParameters,
+  getSpecComponents,
   registerSchemaPath,
   removeExcludedPaths,
   setSpecComponents,
@@ -225,7 +226,11 @@ export async function generateSpecs<
   }
 
   const documentedPaths = removeExcludedPaths(paths, ctx);
-  uniqueOperationIds({ ...documentedPaths, ...documentation.paths });
+  const publishedPaths = { ...documentedPaths, ...documentation.paths };
+  uniqueOperationIds(publishedPaths);
+  ctx.components = mergeComponentsObjects(ctx.components, {
+    schemas: routeSchemas(publishedPaths, documentation.components?.schemas),
+  });
 
   // Components are collected from every route, including the ones hidden or
   // excluded above, so only keep those the rest of the document uses.
@@ -1107,6 +1112,36 @@ const OUTPUT_MARK = "\u0000output";
 const isOutput = (name: string) => name.endsWith(OUTPUT_MARK);
 
 const inputName = (output: string) => output.slice(0, -OUTPUT_MARK.length);
+
+/**
+ * A hidden route may have supplied the last definition of a component.
+ * Prefer the definitions from published operations and reject disagreements
+ * unless documentation explicitly supplies the component.
+ */
+function routeSchemas(
+  paths: OpenAPIPaths,
+  overrides: OpenAPIV3_1.ComponentsObject["schemas"],
+) {
+  const schemas = new Map<
+    string,
+    OpenAPIV3_1.SchemaObject | OpenAPIV3_1.ReferenceObject
+  >();
+  for (const { schemas: entries } of Object.values(paths)
+    .flatMap((item) => (item == null ? [] : Object.values(item)))
+    .flatMap(getSpecComponents)) {
+    for (const [name, schema] of Object.entries(entries ?? {})) {
+      if (overrides && Object.hasOwn(overrides, name)) continue;
+      const previous = schemas.get(name);
+      if (previous && !sameSchema(previous, schema)) {
+        throw new Error(
+          `Conflicting definitions for schema "${isOutput(name) ? inputName(name) : name}"`,
+        );
+      }
+      schemas.set(name, schema);
+    }
+  }
+  return Object.fromEntries(schemas);
+}
 
 const markAsOutput = <T>(
   value: T,
